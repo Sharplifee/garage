@@ -27,3 +27,13 @@ This repo is public on purpose: public projects get free, unlimited run time on 
 ## The older copy
 
 `Sharplifee/lead-engine` holds the Nov 23, 2026 version of the lead engine. This garage replaces it as the place to save.
+
+## Saving back from the cloud computer
+
+The cloud computer has no GitHub sign-in of its own, and the GitHub connector in chat can read but not write. One command, run on the cloud computer, copies the running code for lead-engine, radix-scripts, instagram-reader and the gateway into this garage:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Sharplifee/garage/main/save-back.sh) "what changed, in a few words"
+```
+
+It copies code only, reads the GitHub key from the saved keys list at run time without storing it, and stops without saving if any file looks like it holds a key.
