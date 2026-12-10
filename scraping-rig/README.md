@@ -1,5 +1,7 @@
 # Scraping rig: the code no longer exists
 
+The crawler that replaced this shelf is [crawler](../crawler). It runs on GitHub-hosted Actions. The notes below are a historical record of the old rig, including unfinished CAPTCHA and Cloudflare experiments that were never shipped.
+
 Built by the Grok bot **Rig Builder** on Oct 21, 2026. That day it reported passing all 37 of its own health checks.
 
 ## What happened to it
