@@ -1,0 +1,20 @@
+# Practice target. mode stays "standard": this site is not ours.
+# full_speed is only for a site you run or have permission to crawl.
+name: quotes
+mode: standard
+start_urls:
+  - https://quotes.toscrape.com/
+allowed_domains:
+  - quotes.toscrape.com
+max_pages: 2
+item:
+  css: div.quote
+pagination:
+  css: li.next a::attr(href)
+fields:
+  text:
+    css: span.text::text
+  author:
+    css: small.author::text
+  tags:
+    css: a.tag::text

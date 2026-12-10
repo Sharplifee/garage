@@ -3,3 +3,6 @@
 __pycache__/
 *.bak
 *.bak-*
+crawler/output/
+.scrapy/
+.pytest_cache/
