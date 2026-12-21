@@ -33,7 +33,7 @@
     addEventListener('scroll', function () { depth(); }, { passive: true });
     document.addEventListener('click', function (e) {
       var el = e.target && e.target.closest && e.target.closest('a,button,[data-track],[role=button]'); if (!el) return;
-      var name = el.getAttribute('data-track') || (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60) || el.tagName.toLowerCase();
+      var name = el.getAttribute('data-track') || ((el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0]).trim().slice(0, 60) || el.tagName.toLowerCase();
       ev('tap', name, { href: (el.getAttribute('href') || '').slice(0, 200) });
     }, true);
     if ('IntersectionObserver' in window) {
