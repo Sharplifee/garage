@@ -6,6 +6,8 @@
    Turn the replay off for a page with data-replay="off". Hide any part of a page from the replay with class="mm-block". Never slows or changes the page; if it fails, it fails quietly. */
 (function () {
   if (window.__maraudersMap) return; window.__maraudersMap = 1;
+  // automated browsers (tests, robots, the patch checker) are not people: never counted
+  if (navigator.webdriver || /HeadlessChrome|Lighthouse|bot|crawler|spider/i.test(navigator.userAgent)) return;
   var EP = 'https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/marauders-map';
   var sc = document.currentScript;
   var cfg = window.MARAUDERS_MAP || {};
