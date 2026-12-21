@@ -3,7 +3,7 @@
    Records: page opens, which page, device, time on page (counting only while the tab is in front), how far down they scroll,
    which sections they look at (any element with data-sec="name"), every tap on a link or button (name from data-track or its text),
    and a closing beat, plus a full replay of the visit (masked: nothing typed into a field is ever recorded).
-   Turn the replay off for a page with data-replay="off". Hide any part of a page from the replay with class="mm-block". Never slows or changes the page; if it fails, it fails quietly. */
+   Turn the replay off for a page with data-replay="off". Hide any part of a page from the replay with class="mm-block" (blanked out), or keep its layout but star out its words with class="mm-mask" (taps inside either never send their words). Never slows or changes the page; if it fails, it fails quietly. */
 (function () {
   if (window.__maraudersMap) return; window.__maraudersMap = 1;
   // automated browsers (tests, robots, the patch checker) are not people: never counted
@@ -35,7 +35,9 @@
     addEventListener('scroll', function () { depth(); }, { passive: true });
     document.addEventListener('click', function (e) {
       var el = e.target && e.target.closest && e.target.closest('a,button,[data-track],[role=button]'); if (!el) return;
-      var name = el.getAttribute('data-track') || ((el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0]).trim().slice(0, 60) || el.tagName.toLowerCase();
+      // inside a private (mm-mask / mm-block) area the visible words may be a person's name or address: never send them
+      var priv = !el.getAttribute('data-track') && el.closest('.mm-mask,.mm-block'), sec = el.closest('[data-sec]');
+      var name = el.getAttribute('data-track') || (priv ? (sec ? sec.getAttribute('data-sec') + ' · ' : '') + 'private item' : ((el.innerText || el.getAttribute('aria-label') || '').trim().split('\n')[0]).trim().slice(0, 60)) || el.tagName.toLowerCase();
       ev('tap', name, { href: (el.getAttribute('href') || '').slice(0, 200) });
     }, true);
     if ('IntersectionObserver' in window) {
@@ -80,7 +82,7 @@
         try {
           window.rrwebRecord.record({
             emit: function (ev) { rq.push(ev); rqBytes += 200; if (ev.type === 2 || rqBytes > 150000) sendRR(); },
-            maskAllInputs: true, maskInputOptions: { password: true }, blockClass: 'mm-block', ignoreClass: 'mm-ignore',
+            maskAllInputs: true, maskInputOptions: { password: true }, blockClass: 'mm-block', maskTextClass: 'mm-mask', ignoreClass: 'mm-ignore',
             sampling: { mousemove: 60, scroll: 150, input: 'last' }, recordCanvas: false, collectFonts: false, inlineImages: false
           });
           setInterval(function () { sendRR(); }, 5000);
