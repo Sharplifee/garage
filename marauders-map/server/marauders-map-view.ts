@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 
 // Marauder's Map viewer API (Dec 21 2026). Read-only, behind Connor's viewer passcode
 // (credentials row labeled "Marauder's Map viewer passcode"). The viewer page sends it as x-map-key.
-// POST {action: 'apps'|'sessions'|'session'|'pages'|'heat'|'appheat', app?, session?, page?, size?: 'phone'|'desktop', limit?}
+// POST {action: 'apps'|'overview'|'sessions'|'session'|'pages'|'heat'|'appheat', app?, session?, page?, size?: 'phone'|'desktop', limit?}
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type, x-map-key" };
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 let pass: string | null = null;
@@ -30,6 +30,14 @@ Deno.serve(async (req: Request) => {
       if (new Date(s.started_at).toLocaleDateString("en-US", { timeZone: "America/Denver" }) === today()) a.today++;
     }
     return J({ ok: true, apps: Object.values(by) });
+  }
+
+  if (p.action === "overview") {
+    // every visit in the last N days (default 30): when it started, how long it ran, and the device, for the Overview tab
+    const days = Math.min(Number(p.days) || 30, 365), since = new Date(Date.now() - days * 864e5).toISOString();
+    const { data, error } = await db.from("marauders_map_sessions").select("started_at, seconds, active_s, device, os, ua, platform, visitor, area, live_now").eq("app", p.app).gte("started_at", since).order("started_at", { ascending: false }).limit(5000);
+    if (error) return J({ ok: false, error: error.message }, 500);
+    return J({ ok: true, days, visits: data });
   }
 
   if (p.action === "sessions") {
