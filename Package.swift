@@ -2,8 +2,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "Pulse",
+    name: "MaraudersMap",
     platforms: [.iOS(.v15), .macOS(.v12), .watchOS(.v8)],
-    products: [.library(name: "Pulse", targets: ["Pulse"])],
-    targets: [.target(name: "Pulse", path: "pulse/ios/Sources/Pulse")]
+    products: [.library(name: "MaraudersMap", targets: ["MaraudersMap"])],
+    targets: [.target(name: "MaraudersMap", path: "marauders-map/ios/Sources/MaraudersMap")]
 )

@@ -1,16 +1,16 @@
-/* Pulse for websites (Connor's usage tracking, Dec 2026).
-   Add one line to any page:  <script src="https://cdn.jsdelivr.net/gh/Sharplifee/garage@main/pulse/web/pulse.js" data-app="your-site-name" defer></script>
+/* Marauder's Map for websites (Connor's usage tracking, Dec 2026).
+   Add one line to any page:  <script src="https://cdn.jsdelivr.net/gh/Sharplifee/garage@main/marauders-map/web/marauders-map.js" data-app="your-site-name" defer></script>
    Records: page opens, which page, device, time on page (counting only while the tab is in front), how far down they scroll,
    which sections they look at (any element with data-sec="name"), every tap on a link or button (name from data-track or its text),
    and a closing beat. Never records anything typed into a field. Never slows or changes the page; if it fails, it fails quietly. */
 (function () {
-  if (window.__pulse) return; window.__pulse = 1;
-  var EP = 'https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/pulse';
+  if (window.__maraudersMap) return; window.__maraudersMap = 1;
+  var EP = 'https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/marauders-map';
   var sc = document.currentScript;
-  var cfg = window.PULSE || {};
+  var cfg = window.MARAUDERS_MAP || {};
   var app = cfg.app || (sc && sc.getAttribute('data-app')) || location.hostname;
   function id(k, store) { try { var v = store.getItem(k); if (!v) { v = Math.random().toString(36).slice(2) + Date.now().toString(36); store.setItem(k, v); } return v; } catch (e) { return 'x' + Math.random().toString(36).slice(2); } }
-  var visitor = id('pulse_v', localStorage), session = id('pulse_s', sessionStorage);
+  var visitor = id('mm_v', localStorage), session = id('mm_s', sessionStorage);
   var t0 = Date.now(), q = [], activeMs = 0, lastFront = document.visibilityState === 'visible' ? Date.now() : 0, maxDepth = 0;
   var dev = /iPad|Tablet/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth >= 700 && innerWidth <= 1366 && /Mac/.test(navigator.platform)) ? 'tablet'
           : /Mobi|iPhone|Android/i.test(navigator.userAgent) ? 'phone' : 'computer';
@@ -45,6 +45,6 @@
     addEventListener('pagehide', function () { tick(); ev('close', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(true); });
     setInterval(function () { if (document.visibilityState === 'visible') { tick(); ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(); } }, 15000);
     setTimeout(send, 1500);
-    window.pulse = { event: function (name, data) { ev('event', name, data); }, screen: function (name) { ev('screen', name); } };
+    window.maraudersMap = { event: function (name, data) { ev('event', name, data); }, screen: function (name) { ev('screen', name); } };
   } catch (e) {}
 })();

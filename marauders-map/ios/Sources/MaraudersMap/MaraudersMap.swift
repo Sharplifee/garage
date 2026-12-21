@@ -1,8 +1,8 @@
-// Pulse for Apple apps (Connor's usage tracking, Dec 2026). Works on iPhone, iPad, Mac and Apple Watch.
+// Marauder's Map for Apple apps (Connor's usage tracking, Dec 2026). Works on iPhone, iPad, Mac and Apple Watch.
 //
-// Add it once, at launch:        Pulse.start(app: "radix-ios")
-// Name a screen when it shows:   .pulseScreen("Pipeline")        (SwiftUI)   or   Pulse.screen("Pipeline")
-// Count anything else:           Pulse.event("queued_lead", ["lead": id])
+// Add it once, at launch:        MaraudersMap.start(app: "radix-ios")
+// Name a screen when it shows:   .mapScreen("Pipeline")        (SwiftUI)   or   MaraudersMap.screen("Pipeline")
+// Count anything else:           MaraudersMap.event("queued_lead", ["lead": id])
 //
 // It records: each time the app is opened or brought back, how long it stays open, which screens are seen,
 // the app version and build, the device type and system version. Nothing typed by the user is ever recorded.
@@ -19,15 +19,15 @@ import SwiftUI
 import WatchKit
 #endif
 
-public enum Pulse {
-    static let endpoint = URL(string: "https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/pulse")!
+public enum MaraudersMap {
+    static let endpoint = URL(string: "https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/marauders-map")!
     static var app = ""
     static var session = UUID().uuidString
     static var sessionStart = Date()
     static var queue: [[String: Any]] = []
     static let lock = NSLock()
     static var timer: Timer?
-    static let storeKey = "pulse.pending"
+    static let storeKey = "maraudersmap.pending"
 
     public static func start(app: String) {
         guard Self.app.isEmpty else { return }
@@ -44,8 +44,8 @@ public enum Pulse {
     // MARK: internals
 
     static var visitor: String {
-        if let v = UserDefaults.standard.string(forKey: "pulse.visitor") { return v }
-        let v = UUID().uuidString; UserDefaults.standard.set(v, forKey: "pulse.visitor"); return v
+        if let v = UserDefaults.standard.string(forKey: "maraudersmap.visitor") { return v }
+        let v = UUID().uuidString; UserDefaults.standard.set(v, forKey: "maraudersmap.visitor"); return v
     }
 
     static func beginSession() {
@@ -138,6 +138,6 @@ public enum Pulse {
 #if canImport(SwiftUI)
 public extension View {
     /// Records that this screen was shown.
-    func pulseScreen(_ name: String) -> some View { onAppear { Pulse.screen(name) } }
+    func mapScreen(_ name: String) -> some View { onAppear { MaraudersMap.screen(name) } }
 }
 #endif

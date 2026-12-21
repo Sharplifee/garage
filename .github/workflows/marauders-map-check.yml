@@ -1,0 +1,16 @@
+name: Check Marauder's Map builds
+on:
+  push:
+    paths: ["marauders-map/**", "Package.swift", ".github/workflows/marauders-map-check.yml"]
+  workflow_dispatch:
+jobs:
+  apple:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for Mac
+        run: swift build
+      - name: Build for iPhone
+        run: xcodebuild -scheme MaraudersMap -destination 'generic/platform=iOS' -quiet build
+      - name: Build for Apple Watch
+        run: xcodebuild -scheme MaraudersMap -destination 'generic/platform=watchOS' -quiet build
