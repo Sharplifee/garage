@@ -12,6 +12,7 @@
   var app = cfg.app || (sc && sc.getAttribute('data-app')) || location.hostname;
   function id(k, store) { try { var v = store.getItem(k); if (!v) { v = Math.random().toString(36).slice(2) + Date.now().toString(36); store.setItem(k, v); } return v; } catch (e) { return 'x' + Math.random().toString(36).slice(2); } }
   var visitor = id('mm_v', localStorage), session = id('mm_s', sessionStorage);
+  var seen = {};
   var t0 = Date.now(), q = [], activeMs = 0, lastFront = document.visibilityState === 'visible' ? Date.now() : 0, maxDepth = 0;
   var dev = /iPad|Tablet/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth >= 700 && innerWidth <= 1366 && /Mac/.test(navigator.platform)) ? 'tablet'
           : /Mobi|iPhone|Android/i.test(navigator.userAgent) ? 'phone' : 'computer';
@@ -36,9 +37,21 @@
       ev('tap', name, { href: (el.getAttribute('href') || '').slice(0, 200) });
     }, true);
     if ('IntersectionObserver' in window) {
-      var seen = {}, io = new IntersectionObserver(function (es) { es.forEach(function (x) { var n = x.target.getAttribute('data-sec'); if (x.isIntersecting && !seen[n]) { seen[n] = 1; ev('section', n); } }); }, { threshold: 0.5 });
-      document.querySelectorAll('[data-sec]').forEach(function (s) { io.observe(s); });
+      seen = {}; var io = new IntersectionObserver(function (es) { es.forEach(function (x) { var n = x.target.getAttribute('data-sec'); if (x.isIntersecting && !seen[n]) { seen[n] = 1; ev('section', n); } }); }, { threshold: 0.5 });
+      var watch = function () { document.querySelectorAll('[data-sec]').forEach(function (s) { if (!s.__mm) { s.__mm = 1; io.observe(s); } }); };
+      watch();
+      // web apps draw sections after load and on each screen: keep watching for new ones
+      if ('MutationObserver' in window) { var mt = 0; new MutationObserver(function () { clearTimeout(mt); mt = setTimeout(watch, 300); }).observe(document.documentElement, { childList: true, subtree: true }); }
     }
+    // Web apps (React, Next, Vue, Svelte, etc.) change screens without loading a new page: count each one as a screen
+    var path = location.pathname + location.hash;
+    var moved = function () {
+      var now = location.pathname + location.hash; if (now === path) return;
+      ev('screen', location.pathname + (location.hash.length > 1 ? location.hash : ''), { from: path, depth_before: maxDepth });
+      path = now; maxDepth = 0; depth(); try { seen = {}; } catch (e) {} send();
+    };
+    ['pushState', 'replaceState'].forEach(function (m) { var o = history[m]; if (!o) return; history[m] = function () { var r = o.apply(this, arguments); setTimeout(moved, 0); return r; }; });
+    addEventListener('popstate', moved); addEventListener('hashchange', moved);
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') { tick(); lastFront = 0; ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(true); }
       else lastFront = Date.now();
