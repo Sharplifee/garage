@@ -2,7 +2,8 @@
    Add one line to any page:  <script src="https://cdn.jsdelivr.net/gh/Sharplifee/garage@main/marauders-map/web/marauders-map.js" data-app="your-site-name" defer></script>
    Records: page opens, which page, device, time on page (counting only while the tab is in front), how far down they scroll,
    which sections they look at (any element with data-sec="name"), every tap on a link or button (name from data-track or its text),
-   and a closing beat. Never records anything typed into a field. Never slows or changes the page; if it fails, it fails quietly. */
+   and a closing beat, plus a full replay of the visit (masked: nothing typed into a field is ever recorded).
+   Turn the replay off for a page with data-replay="off". Hide any part of a page from the replay with class="mm-block". Never slows or changes the page; if it fails, it fails quietly. */
 (function () {
   if (window.__maraudersMap) return; window.__maraudersMap = 1;
   var EP = 'https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/marauders-map';
@@ -45,6 +46,37 @@
     addEventListener('pagehide', function () { tick(); ev('close', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(true); });
     setInterval(function () { if (document.visibilityState === 'visible') { tick(); ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(); } }, 15000);
     setTimeout(send, 1500);
+    // Replay: records the page and every scroll, move and tap so a visit can be watched back as the visitor saw it,
+    // with the heat map laid over the real page. Everything typed into a field is masked on the device and never leaves it.
+    (function () {
+      var base = (sc && sc.src) ? sc.src.replace(/marauders-map\.js.*$/, '') : 'https://cdn.jsdelivr.net/gh/Sharplifee/garage@main/marauders-map/web/';
+      var rq = [], rqBytes = 0;
+      function sendRR(final) {
+        if (!rq.length) return;
+        var chunk = rq.splice(0); rqBytes = 0;
+        var body = JSON.stringify({ app: app, platform: 'web', visitor: visitor, session: session, device: dev, os: navigator.platform, ua: navigator.userAgent,
+                                    events: [{ k: 'rr', n: location.pathname, t: Date.now() - t0, d: { e: chunk } }] });
+        try {
+          if (final && body.length < 60000 && navigator.sendBeacon) { navigator.sendBeacon(EP, new Blob([body], { type: 'text/plain' })); return; }
+          fetch(EP, { method: 'POST', body: body, keepalive: body.length < 60000, headers: { 'content-type': 'text/plain' } }).catch(function () {});
+        } catch (e) {}
+      }
+      function start() {
+        try {
+          window.rrwebRecord.record({
+            emit: function (ev) { rq.push(ev); rqBytes += 200; if (ev.type === 2 || rqBytes > 150000) sendRR(); },
+            maskAllInputs: true, maskInputOptions: { password: true }, blockClass: 'mm-block', ignoreClass: 'mm-ignore',
+            sampling: { mousemove: 60, scroll: 150, input: 'last' }, recordCanvas: false, collectFonts: false, inlineImages: false
+          });
+          setInterval(function () { sendRR(); }, 5000);
+          document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') sendRR(true); });
+          addEventListener('pagehide', function () { sendRR(true); });
+        } catch (e) {}
+      }
+      if (cfg.replay === false || (sc && sc.getAttribute('data-replay') === 'off')) return;
+      if (window.rrwebRecord) return start();
+      var s = document.createElement('script'); s.src = base + 'vendor/rrweb-record.min.js'; s.async = true; s.onload = start; document.head.appendChild(s);
+    })();
     window.maraudersMap = { event: function (name, data) { ev('event', name, data); }, screen: function (name) { ev('screen', name); } };
   } catch (e) {}
 })();

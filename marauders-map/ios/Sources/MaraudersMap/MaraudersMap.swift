@@ -36,9 +36,18 @@ public enum MaraudersMap {
         beginSession()
         observeLifecycle()
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in beat(); flush() }
+        #if os(iOS)
+        Replay.start()
+        #endif
     }
 
-    public static func screen(_ name: String) { add("screen", name) }
+    public static func screen(_ name: String) {
+        add("screen", name)
+        #if os(iOS)
+        Replay.currentScreen = name
+        Replay.capture(after: 0.5, reason: name)
+        #endif
+    }
     public static func event(_ name: String, _ data: [String: Any] = [:]) { add("event", name, data) }
 
     // MARK: internals
@@ -52,6 +61,22 @@ public enum MaraudersMap {
         session = UUID().uuidString; sessionStart = Date()
         add("open", nil, ["build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""])
         flush()
+        #if os(iOS)
+        Replay.capture(after: 1.0, reason: "open")
+        #endif
+    }
+
+    /// Sends one event right away without keeping it on the device (used for screenshots, which are large).
+    static func sendNow(_ kind: String, _ name: String?, _ data: [String: Any]) {
+        guard !app.isEmpty else { return }
+        var e: [String: Any] = ["k": kind, "t": Int(Date().timeIntervalSince(sessionStart) * 1000), "d": data]
+        if let name { e["n"] = name }
+        let body: [String: Any] = ["app": app, "platform": platform, "version": version, "visitor": visitor, "session": session,
+                                   "device": device, "os": osVersion, "events": [e]]
+        guard let json = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var req = URLRequest(url: endpoint); req.httpMethod = "POST"; req.httpBody = json
+        req.setValue("text/plain", forHTTPHeaderField: "content-type")
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     static func endSession() {
@@ -135,8 +160,94 @@ public enum MaraudersMap {
     }
 }
 
+#if os(iOS)
+/// Replay for apps: a small screenshot each time the screen changes or someone taps (and every 10 seconds while open),
+/// plus where each tap landed. Every text field, text view and search bar is blacked out on the device before the
+/// picture is taken, so nothing typed ever leaves the phone. Mark any other private view with `.mapHidden()`.
+enum Replay {
+    static var installed = false
+    static var lastShot = Date.distantPast
+    static var pending = false
+    static var hiddenTag = 0x4D4D
+    static var currentScreen = "open"
+
+    static func start() {
+        guard !installed else { return }
+        installed = true
+        DispatchQueue.main.async { attach() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in attach() }
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+            if UIApplication.shared.applicationState == .active { capture(after: 0, reason: "every 10s") }
+        }
+    }
+
+    static var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }.first { $0.isKeyWindow } ??
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first
+    }
+
+    static func attach() {
+        guard let w = keyWindow, !(w.gestureRecognizers ?? []).contains(where: { $0 is TapWatcher }) else { return }
+        let g = TapWatcher(target: Tap.shared, action: #selector(Tap.tapped(_:)))
+        g.cancelsTouchesInView = false; g.delaysTouchesBegan = false; g.delaysTouchesEnded = false
+        g.delegate = Tap.shared
+        w.addGestureRecognizer(g)
+    }
+
+    static func capture(after delay: Double, reason: String) {
+        if pending { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            pending = false
+            guard Date().timeIntervalSince(lastShot) > 0.9, let w = keyWindow, w.bounds.width > 0 else { return }
+            lastShot = Date()
+            let size = w.bounds.size
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+            let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+                w.drawHierarchy(in: w.bounds, afterScreenUpdates: false)
+                UIColor.black.setFill()
+                for r in privateRects(in: w) { ctx.fill(r) }
+            }
+            guard let jpg = img.jpegData(compressionQuality: 0.35) else { return }
+            MaraudersMap.sendNow("frame", currentScreen, ["img": jpg.base64EncodedString(), "w": Int(size.width), "h": Int(size.height), "why": reason])
+        }
+    }
+
+    static func privateRects(in w: UIWindow) -> [CGRect] {
+        var out: [CGRect] = []
+        func walk(_ v: UIView) {
+            if v.isHidden || v.alpha < 0.01 { return }
+            if v is UITextField || v is UITextView || v is UISearchBar || v.tag == hiddenTag || v.accessibilityIdentifier == "mm-hidden" {
+                out.append(v.convert(v.bounds, to: w)); return
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(w)
+        return out
+    }
+}
+
+final class TapWatcher: UITapGestureRecognizer {}
+
+final class Tap: NSObject, UIGestureRecognizerDelegate {
+    static let shared = Tap()
+    @objc func tapped(_ g: UITapGestureRecognizer) {
+        guard let v = g.view else { return }
+        let p = g.location(in: v)
+        MaraudersMap.event("tap", ["x": Double(p.x / max(v.bounds.width, 1)), "y": Double(p.y / max(v.bounds.height, 1)), "screen": Replay.currentScreen])
+        Replay.capture(after: 0.35, reason: "tap")
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { true }
+}
+#endif
+
 #if canImport(SwiftUI)
 public extension View {
+    /// Keeps this view out of replay screenshots (blacked out on the device).
+    func mapHidden() -> some View { accessibilityIdentifier("mm-hidden") }
+
     /// Records that this screen was shown.
     func mapScreen(_ name: String) -> some View { onAppear { MaraudersMap.screen(name) } }
 }

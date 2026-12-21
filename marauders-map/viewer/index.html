@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Marauder's Map</title>
+<link rel="stylesheet" href="vendor/rrweb-player.min.css">
+<style>
+  :root{--bg:#f6f1e7;--card:#fffdf8;--ink:#2b2118;--soft:#7a6a58;--line:#e6dccb;--accent:#8a3b12;--live:#1f9d55;--r:14px}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Segoe UI,Roboto,sans-serif}
+  header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 18px 12px;background:rgba(246,241,231,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  header h1{margin:0;font:600 19px/1.2 Georgia,"Iowan Old Style",serif;letter-spacing:.2px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #back{border:0;background:none;font-size:28px;line-height:1;color:var(--accent);padding:0 6px 4px 0;cursor:pointer}
+  main{max-width:980px;margin:0 auto;padding:18px 16px 60px}
+  .hint{color:var(--soft);font-size:14px;margin:0 0 16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px;box-shadow:0 1px 0 rgba(43,33,24,.03)}
+  a.card{display:block;color:inherit;text-decoration:none}
+  a.card:active{transform:scale(.995)}
+  .row{display:flex;align-items:center;gap:10px}
+  .grow{flex:1;min-width:0}
+  .name{font-weight:600;font-size:17px}
+  .meta{color:var(--soft);font-size:14px}
+  .live{display:inline-flex;align-items:center;gap:6px;color:var(--live);font-weight:600;font-size:13px}
+  .live:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 0 rgba(31,157,85,.6);animation:pulse 1.6s infinite}
+  @keyframes pulse{70%{box-shadow:0 0 0 8px rgba(31,157,85,0)}100%{box-shadow:0 0 0 0 rgba(31,157,85,0)}}
+  .num{font:600 22px/1 Georgia,serif}
+  .tabs{display:flex;gap:6px;background:#ece3d3;border-radius:12px;padding:4px;margin-bottom:16px}
+  .tabs a{flex:1;text-align:center;padding:9px;border-radius:9px;color:var(--soft);text-decoration:none;font-weight:600;font-size:15px}
+  .tabs a.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 13px;font-size:14px;color:var(--ink);cursor:pointer}
+  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .btn{display:inline-block;border:0;border-radius:11px;background:var(--accent);color:#fff;font-weight:600;padding:12px 18px;font-size:16px;cursor:pointer;text-decoration:none}
+  input{width:100%;font-size:17px;padding:13px 14px;border-radius:11px;border:1px solid var(--line);background:#fff;margin:6px 0 12px}
+  .stage{background:#1d1712;border-radius:var(--r);overflow:hidden;position:relative}
+  .stage .rr-player{box-shadow:none;border-radius:0;background:#1d1712}.stage iframe{background:#fff}
+  .heatwrap{position:relative;overflow:hidden;border-radius:var(--r);border:1px solid var(--line);background:#fff}
+  .heatwrap .replayer-wrapper{position:absolute!important;left:0!important;top:0!important;margin:0!important;float:none!important}.heatwrap .replayer-wrapper iframe{border:0;display:block}.heatwrap .replayer-mouse{display:none}
+  .heatwrap canvas{position:absolute;left:0;top:0;pointer-events:none}
+  .shot{position:relative;margin:0 auto;max-width:390px}
+  .shot img{display:block;width:100%;border-radius:18px}
+  .shot canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .dot{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:rgba(226,72,22,.45);border:2px solid #fff;animation:tap .9s ease-out forwards}
+  @keyframes tap{from{transform:scale(.4);opacity:1}to{transform:scale(1.5);opacity:0}}
+  .bar{display:flex;align-items:center;gap:12px;margin:12px 0}
+  input[type=range]{margin:0;padding:0;border:0;background:none;flex:1}
+  .empty{text-align:center;color:var(--soft);padding:40px 10px}
+  .timeline{font-size:14px;color:var(--soft);margin-top:14px}
+  .timeline div{padding:6px 0;border-bottom:1px dashed var(--line)}
+</style>
+</head>
+<body>
+<header><button id="back" hidden aria-label="Back">‹</button><h1 id="title">Marauder's Map</h1><span id="hdrlive"></span></header>
+<main id="view"></main>
+<script src="vendor/rrweb.min.js"></script>
+<script src="vendor/rrweb-player.min.js"></script>
+<script>
+const API = "https://lbvaosyfikkpvcwksiph.supabase.co/functions/v1/marauders-map-view";
+const $ = (s) => document.querySelector(s);
+const view = $("#view");
+let timers = [], player = null;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+let KEY = store("mm.key") || "";
+
+async function call(action, extra = {}) {
+  const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json", "x-map-key": KEY }, body: JSON.stringify({ action, ...extra }) });
+  if (r.status === 401) { askKey(); throw new Error("passcode"); }
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || "error");
+  return j;
+}
+function clearAll() { timers.forEach(clearInterval); timers = []; if (player && player.$destroy) try { player.$destroy(); } catch (e) {} player = null; }
+function head(title, backTo) {
+  $("#title").textContent = title;
+  const b = $("#back"); b.hidden = !backTo; b.onclick = () => (location.hash = backTo);
+  $("#hdrlive").innerHTML = "";
+}
+const tz = { timeZone: "America/Denver" };
+function when(iso) {
+  const d = new Date(iso), now = new Date();
+  const day = d.toLocaleDateString("en-US", tz), today = now.toLocaleDateString("en-US", tz);
+  const y = new Date(now - 864e5).toLocaleDateString("en-US", tz);
+  const t = d.toLocaleTimeString("en-US", { ...tz, hour: "numeric", minute: "2-digit" });
+  return (day === today ? "Today" : day === y ? "Yesterday" : d.toLocaleDateString("en-US", { ...tz, month: "short", day: "numeric" })) + " " + t;
+}
+function ago(iso) { const s = (Date.now() - new Date(iso)) / 1000; return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : when(iso); }
+function dur(s) { s = s || 0; return s < 60 ? s + " sec" : Math.floor(s / 60) + " min " + (s % 60 ? (s % 60) + " sec" : ""); }
+function place(a) { a = a || {}; return [a.city, a.state].filter(Boolean).join(", ") || "Somewhere"; }
+function kind(device) { return /iphone|android|mobile|phone/i.test(device || "") ? "Phone" : /ipad|tablet/i.test(device || "") ? "Tablet" : device ? "Computer" : ""; }
+
+function askKey() {
+  clearAll(); head("Marauder's Map");
+  view.innerHTML = `<div class="card"><p class="name" style="margin:0 0 4px">I solemnly swear…</p><p class="meta" style="margin:0 0 8px">Enter the viewer passcode once on this device.</p>
+  <input id="k" type="password" autocomplete="current-password" placeholder="Passcode"><button class="btn" id="go">Open the map</button></div>`;
+  $("#go").onclick = () => { KEY = $("#k").value.trim(); store("mm.key", KEY); route(); };
+  $("#k").onkeydown = (e) => e.key === "Enter" && $("#go").click();
+}
+
+async function home() {
+  head("Marauder's Map");
+  const draw = async () => {
+    const { apps } = await call("apps");
+    if (!apps.length) { view.innerHTML = `<div class="empty">No visits yet. Once an app or site with the map in it is opened, it shows up here.</div>`; return; }
+    const live = apps.reduce((n, a) => n + a.live, 0);
+    $("#hdrlive").innerHTML = live ? `<span class="live">${live} here now</span>` : "";
+    view.innerHTML = apps.map((a) => `<a class="card" href="#/app/${encodeURIComponent(a.app)}"><div class="row"><div class="grow"><div class="name">${esc(a.app)}</div>
+      <div class="meta">${a.platform === "web" ? "Website" : "App"} · last visit ${ago(a.last_at)}</div></div>
+      ${a.live ? `<span class="live">${a.live} live</span>` : ""}<div style="text-align:right"><div class="num">${a.today}</div><div class="meta">today</div></div></div></a>`).join("");
+  };
+  await draw(); timers.push(setInterval(() => draw().catch(() => {}), 15000));
+}
+
+async function app(name, tab) {
+  head(name, "#/");
+  const base = "#/app/" + encodeURIComponent(name);
+  const tabs = `<div class="tabs"><a href="${base}" class="${tab !== "heat" ? "on" : ""}">Visits</a><a href="${base}/heat" class="${tab === "heat" ? "on" : ""}">Heat map</a></div>`;
+  if (tab === "heat") return heat(name, tabs);
+  const draw = async () => {
+    const { sessions } = await call("sessions", { app: name, limit: 150 });
+    view.innerHTML = tabs + (sessions.length ? sessions.map((s) => `<a class="card" href="#/watch/${encodeURIComponent(name)}/${encodeURIComponent(s.session)}">
+      <div class="row"><div class="grow"><div class="name" style="font-size:16px">${when(s.started_at)}</div>
+      <div class="meta">${esc(place(s.area))}${kind(s.device) ? " · " + kind(s.device) : ""} · ${dur(s.seconds)}${s.taps ? " · " + s.taps + " taps" : ""}</div>
+      ${s.pages && s.pages.length ? `<div class="meta">${esc(s.pages.slice(0, 4).join(" → "))}${s.pages.length > 4 ? " …" : ""}</div>` : ""}</div>
+      ${s.live_now ? `<span class="live">Live</span>` : s.replay ? `<span class="meta">▶ Watch</span>` : `<span class="meta">No replay</span>`}</div></a>`).join("")
+      : `<div class="empty">No visits yet.</div>`);
+  };
+  await draw(); timers.push(setInterval(() => draw().catch(() => {}), 15000));
+}
+
+// ---- Watch one visit ----
+async function watch(name, session) {
+  head(name, "#/app/" + encodeURIComponent(name));
+  view.innerHTML = `<div class="empty">Loading the visit…</div>`;
+  let { events } = await call("session", { session });
+  const info = events.find((e) => e.kind === "open") || events[0] || {};
+  const area = info.data && info.data.area;
+  const isWeb = events.some((e) => e.kind === "rr");
+  const top = `<p class="hint">${info.at ? when(info.at) : ""} · ${esc(place(area))}${info.device ? " · " + esc(kind(info.device)) : ""}</p>`;
+  if (isWeb) return watchWeb(events, top, session);
+  if (events.some((e) => e.kind === "frame")) return watchApp(events, top);
+  view.innerHTML = top + `<div class="card">This visit has no replay (it came from a version without it). What happened:</div>` + steps(events);
+}
+function rrEvents(events) {
+  const out = [];
+  for (const e of events) if (e.kind === "rr") for (const x of (e.data && e.data.e) || []) out.push(x);
+  out.sort((a, b) => a.timestamp - b.timestamp);
+  return out;
+}
+function steps(events) {
+  const t0 = events[0] ? new Date(events[0].at) : 0;
+  return `<div class="timeline">` + events.filter((e) => !["rr", "frame", "beat"].includes(e.kind)).map((e) => {
+    const s = Math.round((new Date(e.at) - t0) / 1000);
+    const what = e.kind === "open" ? "Opened " + (e.name || "") : e.kind === "screen" || e.kind === "section" ? "Saw " + e.name : e.kind === "tap" || e.name === "tap" ? "Tapped " + (e.data && e.data.label ? e.data.label : e.name || "") : e.kind === "close" ? "Left" : e.kind + " " + (e.name || "");
+    return `<div><b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b> · ${esc(what)}</div>`;
+  }).join("") + `</div>`;
+}
+function watchWeb(events, top, session) {
+  const rr = rrEvents(events);
+  if (rr.length < 2 || !rr.some((e) => e.type === 2)) { view.innerHTML = top + `<div class="card">The replay for this visit is still arriving. Try again in a few seconds.</div>` + steps(events); return; }
+  const meta = rr.find((e) => e.type === 4) || { data: { width: 1280, height: 800 } };
+  const live = Date.now() - new Date(events[events.length - 1].at) < 45000;
+  view.innerHTML = top + `<div class="chips"><span class="chip on" id="cOn">Pointer trail on</span>${live ? `<span class="live" id="lv">Live — following along</span>` : ""}</div><div class="stage" id="stage"></div>` + steps(events);
+  const W = view.clientWidth, H = Math.min(window.innerHeight * 0.7, W * (meta.data.height / meta.data.width) + 80);
+  const P = typeof rrwebPlayer === "function" ? rrwebPlayer : (rrwebPlayer.default || rrwebPlayer.Player);
+  player = new P({ target: $("#stage"), props: { events: rr, width: W, height: Math.max(H - 80, 240), autoPlay: true, showController: true, mouseTail: { strokeStyle: "rgba(226,72,22,.8)", lineWidth: 3, duration: 900 }, skipInactive: true, speedOption: [1, 2, 4, 8] } });
+  $("#cOn").onclick = (e) => { const on = e.target.classList.toggle("on"); e.target.textContent = on ? "Pointer trail on" : "Pointer trail off"; try { player.getReplayer().setConfig({ mouseTail: on ? { strokeStyle: "rgba(226,72,22,.8)", lineWidth: 3, duration: 900 } : false }); } catch (x) {} };
+  if (live) {
+    let seen = rr.length;
+    timers.push(setInterval(async () => {
+      try {
+        const j = await call("session", { session });
+        const all = rrEvents(j.events);
+        for (const ev of all.slice(seen)) player.addEvent(ev);
+        seen = all.length;
+        if (Date.now() - new Date(j.events[j.events.length - 1].at) > 60000) { const l = $("#lv"); if (l) l.textContent = "They left"; }
+      } catch (e) {}
+    }, 5000));
+  }
+}
+function watchApp(events, top) {
+  const frames = events.filter((e) => e.kind === "frame" && e.data && e.data.img);
+  const taps = events.filter((e) => e.kind === "event" && e.name === "tap");
+  const t0 = new Date(events[0].at).getTime(), end = new Date(events[events.length - 1].at).getTime();
+  view.innerHTML = top + `<div class="shot" id="shot"><img id="img"><div id="dots"></div></div>
+    <div class="bar"><button class="btn" id="pp" style="padding:9px 14px">Pause</button><input type="range" id="sl" min="0" max="${Math.max(1, end - t0)}" value="0"><span class="meta" id="tm">0:00</span></div>` + steps(events);
+  const img = $("#img"), dots = $("#dots"), sl = $("#sl");
+  let t = 0, playing = true, lastTapShown = -1;
+  const show = () => {
+    let f = frames[0];
+    for (const x of frames) if (new Date(x.at).getTime() - t0 <= t) f = x;
+    if (f && img.dataset.at !== f.at) { img.src = "data:image/jpeg;base64," + f.data.img; img.dataset.at = f.at; }
+    taps.forEach((p, i) => {
+      const pt = new Date(p.at).getTime() - t0;
+      if (pt <= t && pt > t - 700 && i > lastTapShown) {
+        lastTapShown = i; const d = document.createElement("div"); d.className = "dot";
+        d.style.left = p.data.x * 100 + "%"; d.style.top = p.data.y * 100 + "%"; dots.appendChild(d); setTimeout(() => d.remove(), 1000);
+      }
+    });
+    sl.value = t; const s = Math.floor(t / 1000); $("#tm").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  };
+  dots.style.cssText = "position:absolute;inset:0";
+  show();
+  timers.push(setInterval(() => { if (!playing) return; t += 100; if (t > end - t0) { t = end - t0; playing = false; $("#pp").textContent = "Replay"; } show(); }, 100));
+  $("#pp").onclick = () => { if (!playing && t >= end - t0) { t = 0; lastTapShown = -1; } playing = !playing; $("#pp").textContent = playing ? "Pause" : "Play"; };
+  sl.oninput = () => { t = +sl.value; lastTapShown = taps.findIndex((p) => new Date(p.at).getTime() - t0 > t) - 1; show(); };
+}
+
+// ---- Heat map over the real page ----
+async function heat(name, tabs) {
+  view.innerHTML = tabs + `<div class="empty">Loading…</div>`;
+  const { pages } = await call("pages", { app: name });
+  const isWeb = (await call("apps")).apps.find((a) => a.app === name)?.platform === "web";
+  let page = store("mm.page." + name) || (pages[0] && pages[0].name) || "", size = store("mm.size") || "phone", layer = "taps";
+  const render = async () => {
+    store("mm.page." + name, page); store("mm.size", size);
+    view.innerHTML = tabs + `<div class="chips">${pages.slice(0, 12).map((p) => `<span class="chip ${p.name === page ? "on" : ""}" data-p="${esc(p.name)}">${esc(p.name)}</span>`).join("")}</div>
+      <div class="chips">${isWeb ? `<span class="chip ${size === "phone" ? "on" : ""}" data-s="phone">Phone</span><span class="chip ${size === "desktop" ? "on" : ""}" data-s="desktop">Computer</span>` : ""}
+      <span class="chip ${layer === "taps" ? "on" : ""}" data-l="taps">Taps</span>${isWeb ? `<span class="chip ${layer === "moves" ? "on" : ""}" data-l="moves">Where they looked</span>` : ""}</div>
+      <p class="hint" id="hh">Drawing…</p><div id="hm"></div>`;
+    view.querySelectorAll("[data-p]").forEach((c) => (c.onclick = () => { page = c.dataset.p; render(); }));
+    view.querySelectorAll("[data-s]").forEach((c) => (c.onclick = () => { size = c.dataset.s; render(); }));
+    view.querySelectorAll("[data-l]").forEach((c) => (c.onclick = () => { layer = c.dataset.l; render(); }));
+    try { isWeb ? await heatWeb(name, page, size, layer) : await heatApp(name, page); } catch (e) { if (e.message !== "passcode") $("#hh").textContent = "Couldn't draw it: " + e.message; }
+  };
+  if (!pages.length) { view.innerHTML = tabs + `<div class="empty">No pages seen yet.</div>`; return; }
+  render();
+}
+function paint(canvas, pts, w, h, radius) {
+  const c = canvas.getContext("2d"); canvas.width = w; canvas.height = h;
+  const shadow = document.createElement("canvas"); shadow.width = w; shadow.height = h; const s = shadow.getContext("2d");
+  const a = Math.max(0.04, Math.min(0.35, 18 / Math.sqrt(pts.length + 1)));
+  for (const [x, y] of pts) { const g = s.createRadialGradient(x, y, 0, x, y, radius); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)"); s.fillStyle = g; s.fillRect(x - radius, y - radius, radius * 2, radius * 2); }
+  const img = s.getImageData(0, 0, w, h), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d[i + 3] / 255; if (!v) continue;
+    const t = Math.min(1, v * 1.6);
+    d[i] = 255 * Math.min(1, t * 2); d[i + 1] = 255 * (t < .5 ? t * 2 : 2 - t * 2) * .85; d[i + 2] = 255 * Math.max(0, 1 - t * 2.5); d[i + 3] = Math.min(220, 60 + t * 200);
+  }
+  c.putImageData(img, 0, 0);
+}
+async function heatWeb(name, page, size, layer) {
+  const j = await call("heat", { app: name, page, size });
+  const hh = $("#hh"), hm = $("#hm");
+  if (!j.sample) { hh.textContent = `No ${size === "phone" ? "phone" : "computer"} visits with a replay on this page yet.`; return; }
+  const { events } = await call("session", { session: j.sample });
+  const rr = rrEvents(events);
+  const pts = layer === "taps" ? j.taps : j.moves;
+  hh.textContent = `${pts.length} ${layer === "taps" ? "taps" : "pointer points"} from ${j.sessions} visit${j.sessions === 1 ? "" : "s"}, laid over the page as a visitor saw it.`;
+  hm.innerHTML = `<div class="heatwrap" id="hw"><div id="rp"></div><canvas id="hc"></canvas></div>`;
+  const w = j.width || (rr.find((e) => e.type === 4) || { data: { width: 1280 } }).data.width;
+  const firstFull = rr.findIndex((e) => e.type === 2);
+  const R = new rrweb.Replayer(rr.slice(0, firstFull + 1).concat(rr.slice(firstFull + 1).filter((e) => e.type === 3 && e.data.source === 0)), { root: $("#rp"), mouseTail: false, showWarning: false, triggerFocus: false });
+  R.pause(rr[rr.length - 1].timestamp - rr[0].timestamp);
+  await new Promise((r) => setTimeout(r, 600));
+  const doc = R.iframe.contentDocument;
+  const fullH = Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0, 600);
+  R.iframe.setAttribute("width", w); R.iframe.setAttribute("height", fullH); R.iframe.style.width = w + "px"; R.iframe.style.height = fullH + "px";
+  R.iframe.setAttribute("scrolling", "no");
+  const wrap = R.wrapper; wrap.style.width = w + "px"; wrap.style.height = fullH + "px";
+  const box = $("#hw"), scale = Math.min(1, box.clientWidth / w);
+  wrap.style.transformOrigin = "0 0"; wrap.style.transform = `scale(${scale})`;
+  box.style.height = fullH * scale + "px";
+  const cv = $("#hc"); cv.style.width = w * scale + "px"; cv.style.height = fullH * scale + "px";
+  paint(cv, pts.map(([fx, y]) => [fx * w, y]), w, fullH, layer === "taps" ? 34 : 22);
+}
+async function heatApp(name, page) {
+  const j = await call("appheat", { app: name, page });
+  const hh = $("#hh"), hm = $("#hm");
+  hh.textContent = `${j.taps.length} taps on this screen, laid over its latest screenshot.`;
+  if (!j.frame) { hm.innerHTML = `<div class="empty">No screenshot of this screen yet.</div>`; return; }
+  hm.innerHTML = `<div class="shot"><img id="si" src="data:image/jpeg;base64,${j.frame.img}"><canvas id="sc"></canvas></div>`;
+  const fw = j.frame.w || 390, fh = j.frame.h || 844;
+  paint($("#sc"), j.taps.map(([x, y]) => [x * fw, y * fh]), fw, fh, 30);
+}
+
+async function route() {
+  clearAll();
+  if (!KEY) return askKey();
+  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  try {
+    if (parts[0] === "app" && parts[1]) await app(parts[1], parts[2]);
+    else if (parts[0] === "watch" && parts[2]) await watch(parts[1], parts[2]);
+    else await home();
+  } catch (e) { if (e.message !== "passcode") view.innerHTML = `<div class="empty">Something went wrong: ${esc(e.message)}</div>`; }
+}
+addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
