@@ -25,14 +25,24 @@ public enum MaraudersMap {
     static var session = UUID().uuidString
     static var sessionStart = Date()
     static var queue: [[String: Any]] = []
-    static let lock = NSLock()
+    /// Every read and write of `queue` and of the saved copy happens on this
+    /// serial queue, never on the caller's thread. Dec 22, 2026: the old NSLock
+    /// deadlocked Scribbly build 290 on launch (watchdog 0x8BADF00D). add()
+    /// saved to UserDefaults while holding the lock; that save posts a change
+    /// notification synchronously, SwiftUI re-rendered a view with
+    /// .mapScreen, which called add() again on the same thread and waited
+    /// forever for a lock it already held.
+    static let work = DispatchQueue(label: "maraudersmap.events", qos: .utility)
     static var timer: Timer?
     static let storeKey = "maraudersmap.pending"
 
     public static func start(app: String) {
         guard Self.app.isEmpty else { return }
         Self.app = app
-        if let saved = UserDefaults.standard.array(forKey: storeKey) as? [[String: Any]] { queue = saved }
+        platform = computePlatform()
+        work.sync {
+            if let saved = UserDefaults.standard.array(forKey: storeKey) as? [[String: Any]] { queue = saved }
+        }
         beginSession()
         observeLifecycle()
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in beat(); flush() }
@@ -92,13 +102,20 @@ public enum MaraudersMap {
         if let name { e["n"] = name }
         if !data.isEmpty { e["d"] = data }
         e["s"] = session
-        lock.lock(); queue.append(e); if queue.count > 500 { queue.removeFirst(queue.count - 500) }
-        UserDefaults.standard.set(queue, forKey: storeKey); lock.unlock()
-        if queue.count >= 20 { flush() }
+        work.async {
+            queue.append(e)
+            if queue.count > 500 { queue.removeFirst(queue.count - 500) }
+            UserDefaults.standard.set(queue, forKey: storeKey)
+            if queue.count >= 20 { sendBatch(queue) }
+        }
     }
 
     static func flush() {
-        lock.lock(); let batch = queue; lock.unlock()
+        work.async { sendBatch(queue) }
+    }
+
+    /// Runs on `work`.
+    private static func sendBatch(_ batch: [[String: Any]]) {
         guard !batch.isEmpty else { return }
         // events are grouped by the session they belong to
         var bySession: [String: [[String: Any]]] = [:]
@@ -111,11 +128,11 @@ public enum MaraudersMap {
             req.setValue("text/plain", forHTTPHeaderField: "content-type")
             URLSession.shared.dataTask(with: req) { _, resp, err in
                 guard err == nil, (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
-                lock.lock()
                 let sent = Set(events.compactMap { "\($0["k"] ?? "")|\($0["t"] ?? "")" })
-                queue.removeAll { ($0["s"] as? String ?? session) == s && sent.contains("\($0["k"] ?? "")|\($0["t"] ?? "")") }
-                UserDefaults.standard.set(queue, forKey: storeKey)
-                lock.unlock()
+                work.async {
+                    queue.removeAll { ($0["s"] as? String ?? s) == s && sent.contains("\($0["k"] ?? "")|\($0["t"] ?? "")") }
+                    UserDefaults.standard.set(queue, forKey: storeKey)
+                }
             }.resume()
         }
     }
@@ -126,7 +143,10 @@ public enum MaraudersMap {
         return b.isEmpty ? v : "\(v) (\(b))"
     }
 
-    static var platform: String {
+    /// Worked out once in start() on the caller's (main) thread, because the
+    /// iPad check reads UIDevice, and batches are sent from a background queue.
+    static var platform = ""
+    static func computePlatform() -> String {
         #if os(watchOS)
         return "watchos"
         #elseif os(macOS)
