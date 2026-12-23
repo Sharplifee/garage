@@ -31,3 +31,7 @@ Never recorded anywhere: anything a person types. No key lives on the device; th
 - **Websites** record a full replay with rrweb (vendor/ files, MIT licensed). Everything typed into a field is masked on the device and never sent. Add `class="mm-block"` to blank out any part of a page, or `class="mm-mask"` to keep its layout but star out its words (for screens full of customer names and addresses; taps inside either never send their words), or `data-replay="off"` on the script tag to turn replay off.
 - **Apple apps** send a small screenshot when the screen changes, on each tap and every 10 seconds, plus where each tap landed. Text fields, text views and search bars are blacked out on the phone before the picture is taken; add `.mapHidden()` to any other private view.
 - Data is read only through the `marauders-map-view` function (server/marauders-map-view.ts), behind the passcode. No database key is ever in a page or app.
+
+## What counts as a visit (Dec 23 2026)
+
+Every number in the viewer comes from one definition, in `server/visits.sql`: it was on someone's screen. "Today" is since midnight Mountain time, and a visit that runs past midnight counts on both days. "Last used", "live" and run time come from the same visit. Not counted: background wake-ups, launch duplicates, and anything an app reports after it was closed. Always read `marauders_map_sessions where counted`, never raw events, when you need a number.

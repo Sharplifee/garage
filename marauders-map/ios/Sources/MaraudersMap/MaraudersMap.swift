@@ -35,6 +35,11 @@ public enum MaraudersMap {
     static let work = DispatchQueue(label: "maraudersmap.events", qos: .utility)
     static var timer: Timer?
     static let storeKey = "maraudersmap.pending"
+    /// True only while the app is on someone's screen. Dec 23, 2026: background wake-ups used to be recorded as
+    /// openings, some launches were recorded twice, and beats kept going after the app was closed.
+    static var isOpen = false
+    static var used = false
+    static var waitingScreen: String?
 
     public static func start(app: String) {
         guard Self.app.isEmpty else { return }
@@ -43,8 +48,8 @@ public enum MaraudersMap {
         work.sync {
             if let saved = UserDefaults.standard.array(forKey: storeKey) as? [[String: Any]] { queue = saved }
         }
-        beginSession()
         observeLifecycle()
+        if launchedInFront { beginSession() }   // otherwise it opens when the app comes to the front
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in beat(); flush() }
         #if os(iOS)
         Replay.start()
@@ -52,13 +57,14 @@ public enum MaraudersMap {
     }
 
     public static func screen(_ name: String) {
+        guard isOpen else { waitingScreen = name; return }
         add("screen", name)
         #if os(iOS)
         Replay.currentScreen = name
         Replay.capture(after: 0.5, reason: name)
         #endif
     }
-    public static func event(_ name: String, _ data: [String: Any] = [:]) { add("event", name, data) }
+    public static func event(_ name: String, _ data: [String: Any] = [:]) { add(isOpen ? "event" : "bgevent", name, data) }
 
     // MARK: internals
 
@@ -68,8 +74,12 @@ public enum MaraudersMap {
     }
 
     static func beginSession() {
-        session = UUID().uuidString; sessionStart = Date()
-        add("open", nil, ["build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""])
+        guard !isOpen else { return }
+        isOpen = true
+        if used { session = UUID().uuidString }
+        used = true; sessionStart = Date()
+        add("open", nil, ["build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "", "ts": Date().timeIntervalSince1970])
+        if let s = waitingScreen { waitingScreen = nil; add("screen", s) }
         flush()
         #if os(iOS)
         Replay.capture(after: 1.0, reason: "open")
@@ -90,11 +100,23 @@ public enum MaraudersMap {
     }
 
     static func endSession() {
+        guard isOpen else { return }
         add("close", nil, ["active_s": Int(Date().timeIntervalSince(sessionStart))])
+        isOpen = false
         flush()
     }
 
-    static func beat() { add("beat", nil, ["active_s": Int(Date().timeIntervalSince(sessionStart))]) }
+    static var launchedInFront: Bool {
+        #if os(iOS) || os(tvOS)
+        return UIApplication.shared.applicationState != .background
+        #elseif os(watchOS)
+        return WKApplication.shared().applicationState != .background
+        #else
+        return true
+        #endif
+    }
+
+    static func beat() { guard isOpen else { return }; add("beat", nil, ["active_s": Int(Date().timeIntervalSince(sessionStart))]) }
 
     static func add(_ kind: String, _ name: String?, _ data: [String: Any] = [:]) {
         guard !app.isEmpty else { return }
@@ -170,12 +192,14 @@ public enum MaraudersMap {
         #if os(iOS) || os(tvOS)
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in endSession() }
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in beginSession() }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in beginSession() }
         #elseif os(macOS)
         nc.addObserver(forName: NSNotification.Name("NSApplicationDidResignActiveNotification"), object: nil, queue: .main) { _ in endSession() }
         nc.addObserver(forName: NSNotification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { _ in beginSession() }
         #elseif os(watchOS)
         nc.addObserver(forName: WKApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in endSession() }
         nc.addObserver(forName: WKApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in beginSession() }
+        nc.addObserver(forName: WKApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in beginSession() }
         #endif
     }
 }
@@ -220,7 +244,7 @@ enum Replay {
         pending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             pending = false
-            guard Date().timeIntervalSince(lastShot) > 0.9, let w = keyWindow, w.bounds.width > 0 else { return }
+            guard MaraudersMap.isOpen, Date().timeIntervalSince(lastShot) > 0.9, let w = keyWindow, w.bounds.width > 0 else { return }
             lastShot = Date()
             let size = w.bounds.size
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1

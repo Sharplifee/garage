@@ -86,8 +86,17 @@ function when(iso) {
   const t = d.toLocaleTimeString("en-US", { ...tz, hour: "numeric", minute: "2-digit" });
   return (day === today ? "Today" : day === y ? "Yesterday" : d.toLocaleDateString("en-US", { ...tz, month: "short", day: "numeric" })) + " " + t;
 }
-function ago(iso) { const s = (Date.now() - new Date(iso)) / 1000; return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : when(iso); }
-function dur(s) { s = s || 0; return s < 60 ? s + " sec" : Math.floor(s / 60) + " min " + (s % 60 ? (s % 60) + " sec" : ""); }
+// Minutes only while it is still the same day; once midnight passes it says "yesterday", to match the day's count.
+function ago(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000, w = when(iso);
+  if (!w.startsWith("Today")) return w.replace("Yesterday", "yesterday");
+  return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : w.replace("Today", "today");
+}
+function dur(s) {
+  s = Math.round(s || 0); if (s < 1) return "under 1 sec"; if (s < 60) return s + " sec";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? h + " hr" + (m ? " " + m + " min" : "") : m + " min" + (r ? " " + r + " sec" : "");
+}
 function place(a) { a = a || {}; return [a.city, a.state].filter(Boolean).join(", ") || "Somewhere"; }
 function kind(device) { return /iphone|android|mobile|phone/i.test(device || "") ? "Phone" : /ipad|tablet/i.test(device || "") ? "Tablet" : device ? "Computer" : ""; }
 
@@ -99,6 +108,8 @@ function askKey() {
   $("#k").onkeydown = (e) => e.key === "Enter" && $("#go").click();
 }
 
+function platName(p) { p = p || []; const web = p.includes("web"), app = p.some((x) => x !== "web"); return web && app ? "Website and app" : web ? "Website" : p.length === 1 && p[0] === "watchos" ? "Watch app" : "App"; }
+
 async function home() {
   head("Marauder's Map");
   const draw = async () => {
@@ -107,7 +118,8 @@ async function home() {
     const live = apps.reduce((n, a) => n + a.live, 0);
     $("#hdrlive").innerHTML = live ? `<span class="live">${live} here now</span>` : "";
     view.innerHTML = apps.map((a) => `<a class="card" href="#/app/${encodeURIComponent(a.app)}"><div class="row"><div class="grow"><div class="name">${esc(a.app)}</div>
-      <div class="meta">${a.platform === "web" ? "Website" : "App"} · last visit ${ago(a.last_at)}</div></div>
+      <div class="meta">${platName(a.platforms)} · ${a.live ? "open right now" : "last used " + ago(a.last_at)}</div>
+      <div class="meta">${a.yesterday} yesterday · ${a.week} in 7 days</div></div>
       ${a.live ? `<span class="live">${a.live} live</span>` : ""}<div style="text-align:right"><div class="num">${a.today}</div><div class="meta">today</div></div></div></a>`).join("");
   };
   await draw(); timers.push(setInterval(() => draw().catch(() => {}), 15000));
@@ -123,7 +135,7 @@ async function app(name, tab) {
     const { sessions } = await call("sessions", { app: name, limit: 150 });
     view.innerHTML = tabs + (sessions.length ? sessions.map((s) => `<a class="card" href="#/watch/${encodeURIComponent(name)}/${encodeURIComponent(s.session)}">
       <div class="row"><div class="grow"><div class="name" style="font-size:16px">${when(s.started_at)}</div>
-      <div class="meta">${esc(devName(s))} · ran ${dur(runTime(s))}${s.taps ? " · " + s.taps + " taps" : ""}</div><div class="meta">${esc(place(s.area))}</div>
+      <div class="meta">${esc(devName(s))} · ${s.live_now ? "open now, " + dur(runTime(s)) + " so far" : runTime(s) ? "ran " + dur(runTime(s)) : "length not recorded"}${s.taps ? " · " + s.taps + (s.taps === 1 ? " tap" : " taps") : ""}</div><div class="meta">${esc(place(s.area))}</div>
       ${s.pages && s.pages.length ? `<div class="meta">${esc(s.pages.slice(0, 4).join(" → "))}${s.pages.length > 4 ? " …" : ""}</div>` : ""}</div>
       ${s.live_now ? `<span class="live">Live</span>` : s.replay ? `<span class="meta">▶ Watch</span>` : `<span class="meta">No replay</span>`}</div></a>`).join("")
       : `<div class="empty">No visits yet.</div>`);
@@ -132,7 +144,7 @@ async function app(name, tab) {
 }
 
 // ---- device names, run time ----
-const IPHONES = {"iPhone13,1":"iPhone 12 mini","iPhone13,2":"iPhone 12","iPhone13,3":"iPhone 12 Pro","iPhone13,4":"iPhone 12 Pro Max","iPhone14,4":"iPhone 13 mini","iPhone14,5":"iPhone 13","iPhone14,2":"iPhone 13 Pro","iPhone14,3":"iPhone 13 Pro Max","iPhone14,6":"iPhone SE (3rd gen)","iPhone14,7":"iPhone 14","iPhone14,8":"iPhone 14 Plus","iPhone15,2":"iPhone 14 Pro","iPhone15,3":"iPhone 14 Pro Max","iPhone15,4":"iPhone 15","iPhone15,5":"iPhone 15 Plus","iPhone16,1":"iPhone 15 Pro","iPhone16,2":"iPhone 15 Pro Max","iPhone17,3":"iPhone 16","iPhone17,4":"iPhone 16 Plus","iPhone17,1":"iPhone 16 Pro","iPhone17,2":"iPhone 16 Pro Max","iPhone17,5":"iPhone 16e"};
+const IPHONES = {"iPhone13,1":"iPhone 12 mini","iPhone13,2":"iPhone 12","iPhone13,3":"iPhone 12 Pro","iPhone13,4":"iPhone 12 Pro Max","iPhone14,4":"iPhone 13 mini","iPhone14,5":"iPhone 13","iPhone14,2":"iPhone 13 Pro","iPhone14,3":"iPhone 13 Pro Max","iPhone14,6":"iPhone SE (3rd gen)","iPhone14,7":"iPhone 14","iPhone14,8":"iPhone 14 Plus","iPhone15,2":"iPhone 14 Pro","iPhone15,3":"iPhone 14 Pro Max","iPhone15,4":"iPhone 15","iPhone15,5":"iPhone 15 Plus","iPhone16,1":"iPhone 15 Pro","iPhone16,2":"iPhone 15 Pro Max","iPhone17,3":"iPhone 16","iPhone17,4":"iPhone 16 Plus","iPhone17,1":"iPhone 16 Pro","iPhone17,2":"iPhone 16 Pro Max","iPhone17,5":"iPhone 16e","iPhone18,1":"iPhone 17 Pro","iPhone18,2":"iPhone 17 Pro Max","iPhone18,3":"iPhone 17","iPhone18,4":"iPhone Air"};
 function devName(v) {
   const d = v.device || "", ua = v.ua || "";
   if (v.platform && v.platform !== "web") {
@@ -146,7 +158,7 @@ function devName(v) {
   return br ? os + " · " + br : os;
 }
 function devKind(v) { const n = devName(v); return /iPhone|Android phone|^Phone/.test(n) ? "Phone" : /iPad|tablet|Tablet/.test(n) ? "Tablet" : /Watch/.test(n) ? "Watch" : "Computer"; }
-function runTime(v) { return v.active_s != null && v.active_s > 0 ? Math.min(v.active_s, v.seconds || v.active_s) || v.active_s : v.seconds || 0; }
+function runTime(v) { return v.seconds || 0; }  // time actually on screen, worked out by the database
 function hr12(h) { return (h % 12 || 12) + (h < 12 ? " AM" : " PM"); }
 function bars(vals, labels, every) {
   const max = Math.max(1, ...vals);
@@ -159,25 +171,24 @@ async function overview(name, tabs) {
   let days = +(store("mm.days") || 30);
   const draw = async () => {
     const { visits } = await call("overview", { app: name, days });
-    const t0 = new Date(new Date().toLocaleDateString("en-US", tz) + " 00:00").getTime();
     const chips = `<div class="chips">${[[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"]].map(([d, t]) => `<span class="chip ${days === d ? "on" : ""}" data-d="${d}">${t}</span>`).join("")}</div>`;
     if (!visits.length) { view.innerHTML = tabs + chips + `<div class="empty">No visits in this period yet.</div>`; bind(); return; }
     const parts = (v) => { const d = new Date(v.started_at); const f = new Intl.DateTimeFormat("en-US", { ...tz, hour: "numeric", hour12: false, weekday: "short" }).formatToParts(d); return { h: +f.find((x) => x.type === "hour").value % 24, wd: f.find((x) => x.type === "weekday").value }; };
-    const run = visits.map(runTime).sort((a, b) => a - b), total = run.reduce((a, b) => a + b, 0);
+    const run = visits.map(runTime).filter((x) => x > 0).sort((a, b) => a - b), total = run.reduce((a, b) => a + b, 0);
     const people = new Set(visits.map((v) => v.visitor)).size, live = visits.filter((v) => v.live_now).length;
     const H = Array(24).fill(0), W = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 };
     visits.forEach((v) => { const p = parts(v); H[p.h]++; W[p.wd]++; });
-    const peak = H.indexOf(Math.max(...H)), wpeak = Object.entries(W).sort((a, b) => b[1] - a[1])[0][0];
+    const top = Math.max(...H), tops = H.filter((x) => x === top).length, busy = visits.length < 3 || tops > 1 ? "When each visit started." : "Busiest around " + hr12(H.indexOf(top)) + (days >= 7 && new Set(visits.flatMap((v) => v.days || [])).size >= 7 ? ", and on " + ({Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'})[Object.entries(W).sort((a, b) => b[1] - a[1])[0][0]] + "s" : "") + ".";
     const B = [["Under 30 sec", 0, 30], ["30 sec to 2 min", 30, 120], ["2 to 5 min", 120, 300], ["5 to 15 min", 300, 900], ["15 min or more", 900, 1e9]].map(([l, a, b]) => [l, run.filter((x) => x >= a && x < b).length]);
     const count = (f) => Object.entries(visits.reduce((m, v) => { const k = f(v); m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
     const kinds = count(devKind), names = count(devName).slice(0, 8), towns = count((v) => place(v.area)).slice(0, 6);
     const card = (t, body) => `<div class="card"><div class="name" style="font-size:16px;margin-bottom:2px">${t}</div>${body}</div>`;
     const stat = (n, l) => `<div style="flex:1;min-width:120px"><div class="num">${n}</div><div class="meta">${l}</div></div>`;
     view.innerHTML = tabs + chips +
-      `<div class="card"><div class="row" style="flex-wrap:wrap;gap:16px">${stat(visits.length, "visits")}${stat(people, people === 1 ? "person" : "people")}${stat(dur(run[Math.floor(run.length / 2)]), "typical run time")}${stat(dur(total), "total time")}</div>${live ? `<div style="margin-top:10px"><span class="live">${live} on right now</span></div>` : ""}</div>` +
-      card("When they come on", `<div class="meta">Busiest around ${hr12(peak)}, and on ${({Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'})[wpeak]}s. Mountain time.</div>${bars(H, H.map((_, i) => hr12(i).replace(" ", "").toLowerCase()), 3)}`) +
-      card("Which days", bars(Object.values(W), Object.keys(W), 1)) +
-      card("How long each visit runs", `<div class="meta">Shortest ${dur(run[0])} · longest ${dur(run[run.length - 1])}</div>${rows(B)}`) +
+      `<div class="card"><div class="row" style="flex-wrap:wrap;gap:16px">${stat(visits.length, visits.length === 1 ? "visit" : "visits")}${stat(people, people === 1 ? "device" : "different devices")}${stat(run.length ? dur(run[Math.floor(run.length / 2)]) : "–", "typical run time")}${stat(dur(total), "total time")}</div>${live ? `<div style="margin-top:10px"><span class="live">${live} on right now</span></div>` : ""}</div>` +
+      card("When they come on", `<div class="meta">${busy} Mountain time.</div>${bars(H, H.map((_, i) => hr12(i).replace(" ", "").toLowerCase()), 3)}`) +
+      (days > 1 ? card("Which days", bars(Object.values(W), Object.keys(W), 1)) : "") +
+      card("How long each visit runs", `<div class="meta">${run.length ? `Shortest ${dur(run[0])} · longest ${dur(run[run.length - 1])}` : ""}${run.length < visits.length ? ` · ${visits.length - run.length} with no length recorded` : ""}</div>${rows(B)}`) +
       card("Devices", `${rows(kinds)}<div class="meta" style="margin:12px 0 2px">Exactly what they used</div>${rows(names)}`) +
       card("Where", rows(towns));
     bind();
@@ -190,14 +201,28 @@ async function overview(name, tabs) {
 async function watch(name, session) {
   head(name, "#/app/" + encodeURIComponent(name));
   view.innerHTML = `<div class="empty">Loading the visit…</div>`;
-  let { events } = await call("session", { session });
-  const info = events.find((e) => e.kind === "open") || events[0] || {};
-  const area = info.data && info.data.area;
+  const got = await call("session", { session }), v = got.visit || {};
+  const events = timed(got.events, v);
   const isWeb = events.some((e) => e.kind === "rr");
-  const top = `<p class="hint">${info.at ? when(info.at) : ""} · ${esc(place(area))}${info.device ? " · " + esc(devName({ device: info.device, platform: info.platform, ua: (info.data && info.data.ua) || navigator.userAgent.slice(0,0) })) : ""}</p>`;
-  if (isWeb) return watchWeb(events, top, session);
+  const top = `<p class="hint">${v.started_at ? when(v.started_at) : ""} · ${esc(place(v.area))} · ${esc(devName(v))}${v.seconds ? " · " + (v.live_now ? "open now, " + dur(v.seconds) + " so far" : "ran " + dur(v.seconds)) : ""}</p>`;
+  if (isWeb) return watchWeb(events, top, session, v);
   if (events.some((e) => e.kind === "frame")) return watchApp(events, top);
   view.innerHTML = top + `<div class="card">This visit has no replay (it came from a version without it). What happened:</div>` + steps(events);
+}
+// Puts each step at the moment it happened (events travel in batches, so arrival time is late), drops anything an app
+// reported after it was closed, and drops copies that were sent twice.
+function timed(events, v) {
+  const web = (v.platform || (events[0] || {}).platform) === "web"; let base = [], pg = -1;
+  if (web) for (const e of events) { if (e.kind === "open" || pg < 0) { pg++; base[pg] = Infinity; } e.pg = pg; if (e.kind !== "rr") base[pg] = Math.min(base[pg], new Date(e.at) - (e.t_ms || 0)); }
+  const start = v.started_at ? +new Date(v.started_at) : Math.min(...events.map((e) => new Date(e.at) - (e.t_ms || 0)));
+  const close = web ? null : events.reduce((m, e) => (e.kind === "close" ? Math.max(m ?? 0, e.t_ms || 0) : m), null), seen = new Set();
+  const out = events.filter((e) => {
+    e.ms = web ? (isFinite(base[e.pg]) && e.kind !== "rr" ? base[e.pg] + (e.t_ms || 0) : +new Date(e.at)) : start + (e.t_ms || 0);
+    if (web) return true;
+    const k = e.kind + "|" + e.name + "|" + e.t_ms; if (seen.has(k)) return false; seen.add(k);
+    return e.kind !== "bgevent" && (close == null || (e.t_ms || 0) <= close);
+  });
+  return web ? out : out.sort((a, b) => a.ms - b.ms);
 }
 function rrEvents(events) {
   const out = [];
@@ -206,18 +231,18 @@ function rrEvents(events) {
   return out;
 }
 function steps(events) {
-  const t0 = events[0] ? new Date(events[0].at) : 0;
+  const t0 = events.length ? Math.min(...events.map((e) => e.ms)) : 0;
   return `<div class="timeline">` + events.filter((e) => !["rr", "frame", "beat"].includes(e.kind)).map((e) => {
-    const s = Math.round((new Date(e.at) - t0) / 1000);
-    const what = e.kind === "open" ? "Opened " + (e.name || "") : e.kind === "screen" || e.kind === "section" ? "Saw " + e.name : e.kind === "tap" || e.name === "tap" ? "Tapped " + (e.data && e.data.label ? e.data.label : e.name || "") : e.kind === "close" ? "Left" : e.kind + " " + (e.name || "");
+    const s = Math.max(0, Math.round((e.ms - t0) / 1000));
+    const what = e.kind === "open" ? "Opened " + (e.name || "") : e.kind === "screen" || e.kind === "section" ? "Saw " + e.name : e.kind === "event" && e.name === "tap" ? "Tapped the screen" + (e.data && e.data.screen ? " on " + e.data.screen : "") : e.kind === "tap" ? "Tapped " + (e.data && e.data.label ? e.data.label : e.name || "") : e.kind === "close" ? "Left" : e.kind === "event" ? e.name || "Something happened" : e.kind + " " + (e.name || "");
     return `<div><b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b> · ${esc(what)}</div>`;
   }).join("") + `</div>`;
 }
-function watchWeb(events, top, session) {
+function watchWeb(events, top, session, v) {
   const rr = rrEvents(events);
   if (rr.length < 2 || !rr.some((e) => e.type === 2)) { view.innerHTML = top + `<div class="card">The replay for this visit is still arriving. Try again in a few seconds.</div>` + steps(events); return; }
   const meta = rr.find((e) => e.type === 4) || { data: { width: 1280, height: 800 } };
-  const live = Date.now() - new Date(events[events.length - 1].at) < 45000;
+  const live = !!v.live_now;
   view.innerHTML = top + `<div class="chips"><span class="chip on" id="cOn">Pointer trail on</span>${live ? `<span class="live" id="lv">Live — following along</span>` : ""}</div><div class="stage" id="stage"></div>` + steps(events);
   const W = view.clientWidth, H = Math.min(window.innerHeight * 0.7, W * (meta.data.height / meta.data.width) + 80);
   const P = typeof rrwebPlayer === "function" ? rrwebPlayer : (rrwebPlayer.default || rrwebPlayer.Player);
@@ -231,7 +256,7 @@ function watchWeb(events, top, session) {
         const all = rrEvents(j.events);
         for (const ev of all.slice(seen)) player.addEvent(ev);
         seen = all.length;
-        if (Date.now() - new Date(j.events[j.events.length - 1].at) > 60000) { const l = $("#lv"); if (l) l.textContent = "They left"; }
+        const l = $("#lv"), on = j.visit && j.visit.live_now; if (l) { l.textContent = on ? "Live — following along" : "They left"; l.className = on ? "live" : "meta"; }
       } catch (e) {}
     }, 5000));
   }
@@ -239,17 +264,17 @@ function watchWeb(events, top, session) {
 function watchApp(events, top) {
   const frames = events.filter((e) => e.kind === "frame" && e.data && e.data.img);
   const taps = events.filter((e) => e.kind === "event" && e.name === "tap");
-  const t0 = new Date(events[0].at).getTime(), end = new Date(events[events.length - 1].at).getTime();
+  const t0 = events[0].ms, end = Math.max(...events.filter((e) => e.kind !== "beat").map((e) => e.ms));
   view.innerHTML = top + `<div class="shot" id="shot"><img id="img"><div id="dots"></div></div>
     <div class="bar"><button class="btn" id="pp" style="padding:9px 14px">Pause</button><input type="range" id="sl" min="0" max="${Math.max(1, end - t0)}" value="0"><span class="meta" id="tm">0:00</span></div>` + steps(events);
   const img = $("#img"), dots = $("#dots"), sl = $("#sl");
   let t = 0, playing = true, lastTapShown = -1;
   const show = () => {
     let f = frames[0];
-    for (const x of frames) if (new Date(x.at).getTime() - t0 <= t) f = x;
-    if (f && img.dataset.at !== f.at) { img.src = "data:image/jpeg;base64," + f.data.img; img.dataset.at = f.at; }
+    for (const x of frames) if (x.ms - t0 <= t) f = x;
+    if (f && img.dataset.at !== String(f.id)) { img.src = "data:image/jpeg;base64," + f.data.img; img.dataset.at = f.id; }
     taps.forEach((p, i) => {
-      const pt = new Date(p.at).getTime() - t0;
+      const pt = p.ms - t0;
       if (pt <= t && pt > t - 700 && i > lastTapShown) {
         lastTapShown = i; const d = document.createElement("div"); d.className = "dot";
         d.style.left = p.data.x * 100 + "%"; d.style.top = p.data.y * 100 + "%"; dots.appendChild(d); setTimeout(() => d.remove(), 1000);
@@ -261,21 +286,23 @@ function watchApp(events, top) {
   show();
   timers.push(setInterval(() => { if (!playing) return; t += 100; if (t > end - t0) { t = end - t0; playing = false; $("#pp").textContent = "Replay"; } show(); }, 100));
   $("#pp").onclick = () => { if (!playing && t >= end - t0) { t = 0; lastTapShown = -1; } playing = !playing; $("#pp").textContent = playing ? "Pause" : "Play"; };
-  sl.oninput = () => { t = +sl.value; lastTapShown = taps.findIndex((p) => new Date(p.at).getTime() - t0 > t) - 1; show(); };
+  sl.oninput = () => { t = +sl.value; const n = taps.findIndex((p) => p.ms - t0 > t); lastTapShown = (n < 0 ? taps.length : n) - 1; show(); };
 }
 
 // ---- Heat map over the real page ----
 async function heat(name, tabs) {
   view.innerHTML = tabs + `<div class="empty">Loading…</div>`;
   const { pages } = await call("pages", { app: name });
-  const isWeb = (await call("apps")).apps.find((a) => a.app === name)?.platform === "web";
+  const plats = (await call("apps")).apps.find((a) => a.app === name)?.platforms || [], both = plats.includes("web") && plats.some((x) => x !== "web");
+  let isWeb = plats.includes("web");
   let page = store("mm.page." + name) || (pages[0] && pages[0].name) || "", size = store("mm.size") || "phone", layer = "taps";
   const render = async () => {
     store("mm.page." + name, page); store("mm.size", size);
     view.innerHTML = tabs + `<div class="chips">${pages.slice(0, 12).map((p) => `<span class="chip ${p.name === page ? "on" : ""}" data-p="${esc(p.name)}">${esc(p.name)}</span>`).join("")}</div>
-      <div class="chips">${isWeb ? `<span class="chip ${size === "phone" ? "on" : ""}" data-s="phone">Phone</span><span class="chip ${size === "desktop" ? "on" : ""}" data-s="desktop">Computer</span>` : ""}
+      ${both ? `<div class="chips"><span class="chip ${isWeb ? "on" : ""}" data-w="1">Website</span><span class="chip ${isWeb ? "" : "on"}" data-w="">App</span></div>` : ""}<div class="chips">${isWeb ? `<span class="chip ${size === "phone" ? "on" : ""}" data-s="phone">Phone</span><span class="chip ${size === "desktop" ? "on" : ""}" data-s="desktop">Computer</span>` : ""}
       <span class="chip ${layer === "taps" ? "on" : ""}" data-l="taps">Taps</span>${isWeb ? `<span class="chip ${layer === "moves" ? "on" : ""}" data-l="moves">Where they looked</span>` : ""}</div>
       <p class="hint" id="hh">Drawing…</p><div id="hm"></div>`;
+    view.querySelectorAll("[data-w]").forEach((c) => (c.onclick = () => { isWeb = !!c.dataset.w; layer = "taps"; render(); }));
     view.querySelectorAll("[data-p]").forEach((c) => (c.onclick = () => { page = c.dataset.p; render(); }));
     view.querySelectorAll("[data-s]").forEach((c) => (c.onclick = () => { size = c.dataset.s; render(); }));
     view.querySelectorAll("[data-l]").forEach((c) => (c.onclick = () => { layer = c.dataset.l; render(); }));

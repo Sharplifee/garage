@@ -57,8 +57,8 @@
     ['pushState', 'replaceState'].forEach(function (m) { var o = history[m]; if (!o) return; history[m] = function () { var r = o.apply(this, arguments); setTimeout(moved, 0); return r; }; });
     addEventListener('popstate', moved); addEventListener('hashchange', moved);
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') { tick(); lastFront = 0; ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(true); }
-      else lastFront = Date.now();
+      if (document.visibilityState === 'hidden') { tick(); lastFront = 0; ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth, away: 1 }); send(true); }
+      else { lastFront = Date.now(); ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(); }
     });
     addEventListener('pagehide', function () { tick(); ev('close', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(true); });
     setInterval(function () { if (document.visibilityState === 'visible') { tick(); ev('beat', null, { active_s: Math.round(activeMs / 1000), depth: maxDepth }); send(); } }, 15000);
