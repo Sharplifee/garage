@@ -65,14 +65,22 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 let KEY = store("mm.key") || "";
 
+// The database is shared and sometimes busy: a failed answer is asked for again before giving up
 async function call(action, extra = {}) {
+  const gen = GEN;
+  for (let i = 0; ; i++) try { const j = await ask(action, extra); return gen === GEN ? j : new Promise(() => {}); } catch (e) { if (e.message === "passcode" || i >= 2) throw e; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
+}
+// Runs a check over and over, never starting one before the last has finished
+function every(ms, fn) { let busy = false; const id = setInterval(async () => { if (busy) return; busy = true; try { await fn(); } catch (e) {} busy = false; }, ms); timers.push(id); return id; }
+async function ask(action, extra) {
   const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json", "x-map-key": KEY }, body: JSON.stringify({ action, ...extra }) });
   if (r.status === 401) { askKey(); throw new Error("passcode"); }
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || "error");
   return j;
 }
-function clearAll() { timers.forEach(clearInterval); timers = []; if (player && player.$destroy) try { player.$destroy(); } catch (e) {} player = null; }
+let GEN = 0;
+function clearAll() { GEN++; timers.forEach(clearInterval); timers = []; if (player && player.$destroy) try { player.$destroy(); } catch (e) {} player = null; }
 function head(title, backTo) {
   $("#title").textContent = title;
   const b = $("#back"); b.hidden = !backTo; b.onclick = () => (location.hash = backTo);
@@ -122,7 +130,7 @@ async function home() {
       <div class="meta">${a.yesterday} yesterday · ${a.week} in 7 days</div></div>
       ${a.live ? `<span class="live">${a.live} live</span>` : ""}<div style="text-align:right"><div class="num">${a.today}</div><div class="meta">today</div></div></div></a>`).join("");
   };
-  await draw(); timers.push(setInterval(() => draw().catch(() => {}), 15000));
+  await draw(); every(15000, draw);
 }
 
 async function app(name, tab) {
@@ -137,10 +145,10 @@ async function app(name, tab) {
       <div class="row"><div class="grow"><div class="name" style="font-size:16px">${when(s.started_at)}</div>
       <div class="meta">${esc(devName(s))} · ${s.live_now ? "open now, " + dur(runTime(s)) + " so far" : runTime(s) ? "ran " + dur(runTime(s)) : "length not recorded"}${s.taps ? " · " + s.taps + (s.taps === 1 ? " tap" : " taps") : ""}</div><div class="meta">${esc(place(s.area))}</div>
       ${s.pages && s.pages.length ? `<div class="meta">${esc(s.pages.slice(0, 4).join(" → "))}${s.pages.length > 4 ? " …" : ""}</div>` : ""}</div>
-      ${s.live_now ? `<span class="live">Live</span>` : s.replay ? `<span class="meta">▶ Watch</span>` : `<span class="meta">No replay</span>`}</div></a>`).join("")
+      ${s.live_now ? `<span class="live">Watch live</span>` : s.replay ? `<span class="meta">▶ Watch</span>` : `<span class="meta">No replay</span>`}</div></a>`).join("")
       : `<div class="empty">No visits yet.</div>`);
   };
-  await draw(); timers.push(setInterval(() => draw().catch(() => {}), 15000));
+  await draw(); every(15000, draw);
 }
 
 // ---- device names, run time ----
@@ -194,7 +202,7 @@ async function overview(name, tabs) {
     bind();
   };
   const bind = () => view.querySelectorAll("[data-d]").forEach((c) => (c.onclick = () => { days = +c.dataset.d; store("mm.days", String(days)); draw(); }));
-  await draw(); timers.push(setInterval(() => draw().catch(() => {}), 30000));
+  await draw(); every(30000, draw);
 }
 
 // ---- Watch one visit ----
@@ -205,8 +213,8 @@ async function watch(name, session) {
   const events = timed(got.events, v);
   const isWeb = events.some((e) => e.kind === "rr");
   const top = `<p class="hint">${v.started_at ? when(v.started_at) : ""} · ${esc(place(v.area))} · ${esc(devName(v))}${v.seconds ? " · " + (v.live_now ? "open now, " + dur(v.seconds) + " so far" : "ran " + dur(v.seconds)) : ""}</p>`;
-  if (isWeb) return watchWeb(events, top, session, v);
-  if (events.some((e) => e.kind === "frame")) return watchApp(events, top);
+  if (isWeb) return watchWeb(got.events, top, session, v);
+  if (events.some((e) => e.kind === "frame")) return watchApp(got.events, top, session, v);
   view.innerHTML = top + `<div class="card">This visit has no replay (it came from a version without it). What happened:</div>` + steps(events);
 }
 // Puts each step at the moment it happened (events travel in batches, so arrival time is late), drops anything an app
@@ -238,55 +246,170 @@ function steps(events) {
     return `<div><b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b> · ${esc(what)}</div>`;
   }).join("") + `</div>`;
 }
-function watchWeb(events, top, session, v) {
-  const rr = rrEvents(events);
-  if (rr.length < 2 || !rr.some((e) => e.type === 2)) { view.innerHTML = top + `<div class="card">The replay for this visit is still arriving. Try again in a few seconds.</div>` + steps(events); return; }
-  const meta = rr.find((e) => e.type === 4) || { data: { width: 1280, height: 800 } };
-  const live = !!v.live_now;
-  view.innerHTML = top + `<div class="chips"><span class="chip on" id="cOn">Pointer trail on</span>${live ? `<span class="live" id="lv">Live — following along</span>` : ""}</div><div class="stage" id="stage"></div>` + steps(events);
-  const W = view.clientWidth, H = Math.min(window.innerHeight * 0.7, W * (meta.data.height / meta.data.width) + 80);
-  const P = typeof rrwebPlayer === "function" ? rrwebPlayer : (rrwebPlayer.default || rrwebPlayer.Player);
-  player = new P({ target: $("#stage"), props: { events: rr, width: W, height: Math.max(H - 80, 240), autoPlay: true, showController: true, mouseTail: { strokeStyle: "rgba(226,72,22,.8)", lineWidth: 3, duration: 900 }, skipInactive: true, speedOption: [1, 2, 4, 8] } });
-  $("#cOn").onclick = (e) => { const on = e.target.classList.toggle("on"); e.target.textContent = on ? "Pointer trail on" : "Pointer trail off"; try { player.getReplayer().setConfig({ mouseTail: on ? { strokeStyle: "rgba(226,72,22,.8)", lineWidth: 3, duration: 900 } : false }); } catch (x) {} };
-  if (live) {
-    let seen = rr.length;
-    timers.push(setInterval(async () => {
-      try {
-        const j = await call("session", { session });
-        const all = rrEvents(j.events);
-        for (const ev of all.slice(seen)) player.addEvent(ev);
-        seen = all.length;
-        const l = $("#lv"), on = j.visit && j.visit.live_now; if (l) { l.textContent = on ? "Live — following along" : "They left"; l.className = on ? "live" : "meta"; }
-      } catch (e) {}
-    }, 5000));
+// ---- Heat that builds up while a visit plays ----
+const HEAT = { r: 34, rMove: 20 };
+function stamp(r, a) { const c = document.createElement("canvas"); c.width = c.height = r * 2; const x = c.getContext("2d"), g = x.createRadialGradient(r, r, 0, r, r, r); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(0, 0, r * 2, r * 2); return c; }
+// pts: [x, y, isTap] in screen units; drawn small and stretched, so it stays smooth on a phone
+function drawHeat(canvas, pts, w, h) {
+  const k = Math.min(1, 380 / w), W = Math.round(w * k), H = Math.round(h * k), wide = Math.max(1, w / 700);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const c = canvas.getContext("2d", { willReadFrequently: true }); c.clearRect(0, 0, W, H); if (!pts.length) return;
+  const key = k + "|" + wide; if (drawHeat.key !== key) { drawHeat.key = key; drawHeat.tap = stamp(Math.max(4, Math.round(HEAT.r * k * wide)), .5); drawHeat.move = stamp(Math.max(3, Math.round(HEAT.rMove * k * wide)), .07); }
+  for (const [x, y, tap] of pts) { const m = tap ? drawHeat.tap : drawHeat.move, r = m.width / 2; if (y * k > -r && y * k < H + r) c.drawImage(m, x * k - r, y * k - r); }
+  const img = c.getImageData(0, 0, W, H); tint(img.data); c.putImageData(img, 0, 0);
+}
+// Follows a website recording up to any moment: which page is showing, how far it (or a scrolling box in it) is scrolled,
+// and every tap and pointer point so far. Points stick to the page, so they move with it when the visitor scrolls.
+class HeatTrack {
+  load(rr, marks) {
+    this.ev = rr.map((e) => ({ ts: e.timestamp, e })).concat(marks.map((m) => ({ ts: m.ts, page: m.page }))).sort((a, b) => a.ts - b.ts);
+    this.reset();
+  }
+  reset() { this.i = 0; this.last = -1; this.page = ""; this.pts = []; this.scroll = {}; this.up = {}; this.n = 0; }
+  tree(node, parent) { if (!node) return; this.up[node.id] = parent; for (const c of node.childNodes || []) this.tree(c, node.id); }
+  boxes(id) { const out = []; for (let n = id, k = 0; n != null && k < 200; n = this.up[n], k++) if (n !== this.doc && this.scroll[n]) out.push(n); return out; }
+  add(x, y, id, tap) {
+    const d = this.scroll[this.doc] || [0, 0], bx = this.boxes(id); let px = x + d[0], py = y + d[1];
+    for (const b of bx) { px += this.scroll[b][0]; py += this.scroll[b][1]; }
+    // the boxes this point sits in, even ones not scrolled yet
+    const chain = []; for (let n = id, k = 0; n != null && k < 200; n = this.up[n], k++) if (n !== this.doc) chain.push(n);
+    this.pts.push({ x: px, y: py, sx: x, sy: y, id, ts: this.at, chain, tap, page: this.page });
+  }
+  to(ts) {
+    if (ts < this.last) this.reset();
+    this.last = ts; let changed = false;
+    while (this.i < this.ev.length && this.ev[this.i].ts <= ts) {
+      const { e, page, ts: at } = this.ev[this.i++]; changed = true; this.at = at;
+      if (!e) { this.page = page; continue; }
+      const d = e.data || {};
+      if (e.type === 4 && d.href) { try { const u = new URL(d.href); this.page = u.pathname + (u.hash.length > 1 ? u.hash : ""); } catch (x) {} }
+      else if (e.type === 2) { this.up = {}; this.scroll = {}; this.doc = d.node && d.node.id; this.tree(d.node, null); const o = d.initialOffset || {}; this.scroll[this.doc] = [o.left || 0, o.top || 0]; }
+      else if (e.type === 3) {
+        if (d.source === 0) for (const a of d.adds || []) this.tree(a.node, a.parentId);
+        else if (d.source === 3) this.scroll[d.id] = [d.x || 0, d.y || 0];
+        else if (d.source === 2 && d.type === 2 && d.x != null) this.add(d.x, d.y, d.id, true);
+        else if ((d.source === 1 || d.source === 6) && d.positions) for (const q of d.positions) this.add(q.x, q.y, q.id, false);
+      }
+    }
+    return changed;
+  }
+  // a tap stays lit where it landed for a moment, even when it opened another screen
+  fresh() { for (let i = this.pts.length - 1; i >= 0 && this.pts[i].ts > this.last - 1800; i--) if (this.pts[i].tap) return true; return false; }
+  now(fixed) {
+    const d = this.scroll[this.doc] || [0, 0], out = [];
+    for (const p of this.pts) {
+      if (p.fixed === undefined) p.fixed = fixed(p.id);   // on a bar that stays put while the page scrolls
+      if (p.tap && p.ts > this.last - 1500) { out.push([p.sx, p.sy, true]); continue; }
+      if (p.page === this.page && p.fixed) { out.push([p.sx, p.sy, p.tap]); continue; }
+      if (p.page !== this.page) continue;
+      let x = p.x - d[0], y = p.y - d[1];
+      for (const b of p.chain) { const q = this.scroll[b]; if (q) { x -= q[0]; y -= q[1]; } }
+      out.push([x, y, p.tap]);
+    }
+    return out;
   }
 }
-function watchApp(events, top) {
-  const frames = events.filter((e) => e.kind === "frame" && e.data && e.data.img);
-  const taps = events.filter((e) => e.kind === "event" && e.name === "tap");
-  const t0 = events[0].ms, end = Math.max(...events.filter((e) => e.kind !== "beat").map((e) => e.ms));
-  view.innerHTML = top + `<div class="shot" id="shot"><img id="img"><div id="dots"></div></div>
-    <div class="bar"><button class="btn" id="pp" style="padding:9px 14px">Pause</button><input type="range" id="sl" min="0" max="${Math.max(1, end - t0)}" value="0"><span class="meta" id="tm">0:00</span></div>` + steps(events);
-  const img = $("#img"), dots = $("#dots"), sl = $("#sl");
-  let t = 0, playing = true, lastTapShown = -1;
-  const show = () => {
-    let f = frames[0];
-    for (const x of frames) if (x.ms - t0 <= t) f = x;
-    if (f && img.dataset.at !== String(f.id)) { img.src = "data:image/jpeg;base64," + f.data.img; img.dataset.at = f.id; }
-    taps.forEach((p, i) => {
-      const pt = p.ms - t0;
-      if (pt <= t && pt > t - 700 && i > lastTapShown) {
-        lastTapShown = i; const d = document.createElement("div"); d.className = "dot";
-        d.style.left = p.data.x * 100 + "%"; d.style.top = p.data.y * 100 + "%"; dots.appendChild(d); setTimeout(() => d.remove(), 1000);
-      }
+// When each screen came up, on the visitor's own clock (the recording uses that clock; everything else uses the server's)
+function clockGap(events) { let g = -Infinity; for (const e of events) if (e.kind === "rr") { const l = (e.data && e.data.e) || []; if (l.length) g = Math.max(g, l[l.length - 1].timestamp - new Date(e.at)); } return isFinite(g) ? g : 0; }
+function pageMarks(events) { const g = clockGap(events); return events.filter((e) => e.kind === "screen" && e.name).map((e) => ({ ts: e.ms + g, page: e.name })); }
+const heatOn = () => store("mm.heatplay") !== "off";
+function heatChip() { return `<span class="chip ${heatOn() ? "on" : ""}" id="hOn">Heat map ${heatOn() ? "on" : "off"}</span>`; }
+function bindHeat(redraw) { $("#hOn").onclick = (e) => { store("mm.heatplay", heatOn() ? "off" : "on"); e.target.classList.toggle("on", heatOn()); e.target.textContent = "Heat map " + (heatOn() ? "on" : "off"); redraw(); }; }
+
+const TRAIL = { strokeStyle: "rgba(226,72,22,.8)", lineWidth: 3, duration: 900 };
+function watchWeb(got, top, session, v, fromStart) {
+  let events = timed(got, v), rr = rrEvents(events);
+  if (rr.length < 2 || !rr.some((e) => e.type === 2)) {
+    view.innerHTML = top + `<div class="card">The replay for this visit is still arriving. It opens by itself in a few seconds.</div>` + steps(events);
+    if (v.live_now) timers.push(setTimeout(route, 5000)); return;
+  }
+  const meta = rr.find((e) => e.type === 4) || { data: { width: 1280, height: 800 } };
+  const live = !!v.live_now && !fromStart;
+  view.innerHTML = top + `<div class="chips">${heatChip()}<span class="chip on" id="cOn">Pointer trail on</span>${v.live_now ? `<span class="chip" id="mode">${live ? "Watch from the start" : "Go live"}</span>` : ""}${live ? `<span class="live" id="lv">Live, about 10 seconds behind</span>` : ""}</div><div class="stage" id="stage"></div><div id="steps">${steps(events)}</div>`;
+  const track = new HeatTrack(); track.load(rr, pageMarks(events));
+  let R, nowTs, W = view.clientWidth;
+  if (live) {
+    // Their screen as it happens. Movement arrives in 5-second bundles, so playing 10 seconds behind keeps it smooth.
+    const start = Date.now() + clockGap(events) - 10000, t0 = Date.now(), st = $("#stage"), maxH = window.innerHeight * 0.68;
+    R = new rrweb.Replayer([], { root: st, liveMode: true, mouseTail: TRAIL, showWarning: false, triggerFocus: false });
+    const fit = () => {
+      const w = +R.iframe.getAttribute("width") || meta.data.width, h = +R.iframe.getAttribute("height") || meta.data.height, k = Math.min(W / w, maxH / h);
+      R.wrapper.style.cssText = `position:absolute;margin:0;float:none;transform-origin:0 0;transform:scale(${k});left:${(W - w * k) / 2}px;top:0`; st.style.height = h * k + "px";
+    };
+    R.on("resize", fit); R.startLive(start); for (const e of rr) R.addEvent(e); fit();
+    nowTs = () => start + (Date.now() - t0);
+    let last = Math.max(...got.map((e) => e.id)), left = 0;
+    every(3000, async () => {
+      try {
+        const j = await call("session", { session, after: last });
+        if (j.events.length) {
+          last = Math.max(last, ...j.events.map((e) => e.id)); got = got.concat(j.events); events = timed(got, j.visit || v);
+          for (const e of rrEvents(j.events)) R.addEvent(e);
+          track.load(rrEvents(events), pageMarks(events)); $("#steps").innerHTML = steps(events);
+        }
+        const l = $("#lv"); if (!l) return;
+        if (j.visit && j.visit.live_now) { left = 0; l.textContent = "Live, about 10 seconds behind"; l.className = "live"; }
+        else if (++left > 3) { l.textContent = "They left"; l.className = "meta"; $("#mode").textContent = "Replay the visit"; }
+      } catch (e) {}
     });
-    sl.value = t; const s = Math.floor(t / 1000); $("#tm").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  } else {
+    const H = Math.min(window.innerHeight * 0.7, W * (meta.data.height / meta.data.width) + 80);
+    const P = typeof rrwebPlayer === "function" ? rrwebPlayer : (rrwebPlayer.default || rrwebPlayer.Player);
+    player = new P({ target: $("#stage"), props: { events: rr.slice(), width: W, height: Math.max(H - 80, 240), autoPlay: true, showController: true, mouseTail: TRAIL, skipInactive: true, speedOption: [1, 2, 4, 8] } });
+    R = player.getReplayer(); nowTs = () => rr[0].timestamp + R.getCurrentTime();
+  }
+  const cv = document.createElement("canvas"); cv.id = "live-heat"; cv.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:3"; R.wrapper.appendChild(cv);
+  const pinned = (id) => { try { let n = R.getMirror().getNode(id); if (n && n.nodeType !== 1) n = n.parentElement; for (; n && n.nodeType === 1; n = n.parentElement) if (getComputedStyle(n).position === "fixed") return true; } catch (x) {} return false; };
+  const draw = (force) => {
+    const changed = track.to(nowTs()) || track.fresh(), w = +R.iframe.getAttribute("width") || meta.data.width, h = +R.iframe.getAttribute("height") || meta.data.height, size = w + "x" + h;
+    if (!changed && !force && size === draw.size) return;
+    draw.size = size; cv.style.width = w + "px"; cv.style.height = h + "px"; cv.style.display = heatOn() ? "" : "none"; if (heatOn()) drawHeat(cv, track.now(pinned), w, h);
   };
-  dots.style.cssText = "position:absolute;inset:0";
-  show();
-  timers.push(setInterval(() => { if (!playing) return; t += 100; if (t > end - t0) { t = end - t0; playing = false; $("#pp").textContent = "Replay"; } show(); }, 100));
-  $("#pp").onclick = () => { if (!playing && t >= end - t0) { t = 0; lastTapShown = -1; } playing = !playing; $("#pp").textContent = playing ? "Pause" : "Play"; };
-  sl.oninput = () => { t = +sl.value; const n = taps.findIndex((p) => p.ms - t0 > t); lastTapShown = (n < 0 ? taps.length : n) - 1; show(); };
+  timers.push(setInterval(draw, 90)); bindHeat(() => draw(true));
+  $("#cOn").onclick = (e) => { const on = e.target.classList.toggle("on"); e.target.textContent = on ? "Pointer trail on" : "Pointer trail off"; try { R.setConfig({ mouseTail: on ? TRAIL : false }); } catch (x) {} };
+  if ($("#mode")) $("#mode").onclick = async () => { clearAll(); try { R.pause(); } catch (x) {} const j = await call("session", { session }); watchWeb(j.events, top, session, j.visit || v, live); };
+}
+function watchApp(got, top, session, v) {
+  let events, frames, taps, t0, end;
+  const sort = (vis) => {
+    events = timed(got, vis); frames = events.filter((e) => e.kind === "frame" && e.data && e.data.img); taps = events.filter((e) => e.kind === "event" && e.name === "tap" && e.data);
+    t0 = events[0].ms; end = Math.max(...events.filter((e) => e.kind !== "beat").map((e) => e.ms));
+  };
+  sort(v);
+  let live = !!v.live_now, follow = live;
+  view.innerHTML = top + `<div class="chips">${heatChip()}${live ? `<span class="chip on" id="mode">Following live</span><span class="live" id="lv">Live</span>` : ""}</div><div class="shot" id="shot"><img id="img"><canvas id="ah" style="z-index:1;border-radius:18px"></canvas><div id="dots" style="position:absolute;inset:0;z-index:2"></div></div>
+    <div class="bar"><button class="btn" id="pp" style="padding:9px 14px">Pause</button><input type="range" id="sl" min="0" max="${Math.max(1, end - t0)}" value="0"><span class="meta" id="tm">0:00</span></div><div id="steps">${steps(events)}</div>`;
+  const img = $("#img"), dots = $("#dots"), sl = $("#sl"), shown = new Set();
+  let t = follow ? end - t0 : 0, playing = true, was = "";
+  const show = (jump) => {
+    let f = frames[0]; for (const x of frames) if (x.ms - t0 <= t) f = x;
+    if (f && img.dataset.at !== String(f.id)) { img.src = "data:image/jpeg;base64," + f.data.img; img.dataset.at = f.id; }
+    const done = taps.filter((p) => p.ms - t0 <= t), here = f ? done.filter((p) => !p.data.screen || p.data.screen === f.name) : [];
+    for (const p of done) if (!shown.has(p.id)) {
+      shown.add(p.id); if (jump || (t - (p.ms - t0) > 700 && !follow)) continue;
+      const d = document.createElement("div"); d.className = "dot"; d.style.left = p.data.x * 100 + "%"; d.style.top = p.data.y * 100 + "%"; dots.appendChild(d); setTimeout(() => d.remove(), 1000);
+    }
+    const w = (f && f.data.w) || 390, h = (f && f.data.h) || 844, k = [heatOn(), f && f.name, here.length].join("|");
+    if (k !== was) { was = k; drawHeat($("#ah"), heatOn() ? here.map((p) => [p.data.x * w, p.data.y * h, true]) : [], w, h); }
+    sl.max = Math.max(1, end - t0); sl.value = t; const s = Math.floor(t / 1000); $("#tm").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  };
+  const mode = () => { if ($("#mode")) { $("#mode").textContent = follow ? "Following live" : live ? "Go live" : "They left"; $("#mode").classList.toggle("on", follow); } $("#pp").textContent = playing ? "Pause" : t >= end - t0 ? "Replay" : "Play"; };
+  show(true); mode();
+  timers.push(setInterval(() => { if (!playing) return; if (follow) { t = end - t0; return show(); } t += 100; if (t > end - t0) { t = end - t0; if (!live) { playing = false; mode(); } } show(); }, 100));
+  $("#pp").onclick = () => { if (!playing && t >= end - t0) { t = 0; shown.clear(); } playing = !playing; follow = false; mode(); };
+  sl.oninput = () => { t = +sl.value; follow = false; shown.clear(); show(true); mode(); };
+  bindHeat(() => show());
+  if (live) {
+    $("#mode").onclick = () => { if (!live) return; follow = !follow; playing = true; if (!follow) { t = 0; shown.clear(); } mode(); };
+    let last = Math.max(...got.map((e) => e.id)), left = 0;
+    every(3000, async () => {
+      try {
+        const j = await call("session", { session, after: last });
+        if (j.events.length) { last = Math.max(last, ...j.events.map((e) => e.id)); got = got.concat(j.events); sort(j.visit || v); $("#steps").innerHTML = steps(events); }
+        if (j.visit && !j.visit.live_now) { if (++left > 2 && live) { live = follow = false; $("#lv").textContent = "They left"; $("#lv").className = "meta"; mode(); } } else left = 0;
+      } catch (e) {}
+    });
+  }
 }
 
 // ---- Heat map over the real page ----
@@ -311,18 +434,27 @@ async function heat(name, tabs) {
   if (!pages.length) { view.innerHTML = tabs + `<div class="empty">No pages seen yet.</div>`; return; }
   render();
 }
-function paint(canvas, pts, w, h, radius) {
-  const c = canvas.getContext("2d"); canvas.width = w; canvas.height = h;
-  const shadow = document.createElement("canvas"); shadow.width = w; shadow.height = h; const s = shadow.getContext("2d");
-  const a = Math.max(0.04, Math.min(0.35, 18 / Math.sqrt(pts.length + 1)));
-  for (const [x, y] of pts) { const g = s.createRadialGradient(x, y, 0, x, y, radius); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)"); s.fillStyle = g; s.fillRect(x - radius, y - radius, radius * 2, radius * 2); }
-  const img = s.getImageData(0, 0, w, h), d = img.data;
+function tint(d) {
   for (let i = 0; i < d.length; i += 4) {
     const v = d[i + 3] / 255; if (!v) continue;
     const t = Math.min(1, v * 1.6);
     d[i] = 255 * Math.min(1, t * 2); d[i + 1] = 255 * (t < .5 ? t * 2 : 2 - t * 2) * .85; d[i + 2] = 255 * Math.max(0, 1 - t * 2.5); d[i + 3] = Math.min(220, 60 + t * 200);
   }
+}
+function paint(canvas, pts, w, h, radius, of) {
+  const c = canvas.getContext("2d"); canvas.width = w; canvas.height = h;
+  const shadow = document.createElement("canvas"); shadow.width = w; shadow.height = h; const s = shadow.getContext("2d");
+  const a = Math.max(0.04, Math.min(0.35, 18 / Math.sqrt((of || pts.length) + 1)));
+  for (const [x, y] of pts) { const g = s.createRadialGradient(x, y, 0, x, y, radius); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, "rgba(0,0,0,0)"); s.fillStyle = g; s.fillRect(x - radius, y - radius, radius * 2, radius * 2); }
+  const img = s.getImageData(0, 0, w, h), d = img.data;
+  tint(d);
   c.putImageData(img, 0, 0);
+}
+// "Watch it build": plays every visit's taps onto the page in the order they happened, over about 8 seconds
+function builder(hh, cv, pts, w, h, r) {
+  const b = document.createElement("span"); b.className = "chip"; b.style.cssText = "display:inline-block;margin-left:10px"; b.textContent = "▶ Watch it build"; if (pts.length < 2) return; hh.appendChild(b);
+  let tm = null; const stop = () => { clearInterval(tm); tm = null; b.textContent = "▶ Watch it build"; paint(cv, pts, w, h, r); };
+  b.onclick = () => { if (tm) return stop(); const n = Math.min(40, pts.length); let i = 0; b.textContent = "Stop"; paint(cv, [], w, h, r); tm = setInterval(() => { if (!cv.isConnected) return clearInterval(tm); i++; paint(cv, pts.slice(0, Math.ceil((pts.length * i) / n)), w, h, r, pts.length); if (i >= n) stop(); }, 200); timers.push(tm); };
 }
 async function heatWeb(name, page, size, layer) {
   const j = await call("heat", { app: name, page, size });
@@ -347,7 +479,7 @@ async function heatWeb(name, page, size, layer) {
   wrap.style.transformOrigin = "0 0"; wrap.style.transform = `scale(${scale})`;
   box.style.height = fullH * scale + "px";
   const cv = $("#hc"); cv.style.width = w * scale + "px"; cv.style.height = fullH * scale + "px";
-  paint(cv, pts.map(([fx, y]) => [fx * w, y]), w, fullH, layer === "taps" ? 34 : 22);
+  const at = pts.map(([fx, y]) => [fx * w, y]), rad = layer === "taps" ? 34 : 22; paint(cv, at, w, fullH, rad); builder(hh, cv, at, w, fullH, rad);
 }
 async function heatApp(name, page) {
   const j = await call("appheat", { app: name, page });
@@ -356,7 +488,7 @@ async function heatApp(name, page) {
   if (!j.frame) { hm.innerHTML = `<div class="empty">No screenshot of this screen yet.</div>`; return; }
   hm.innerHTML = `<div class="shot"><img id="si" src="data:image/jpeg;base64,${j.frame.img}"><canvas id="sc"></canvas></div>`;
   const fw = j.frame.w || 390, fh = j.frame.h || 844;
-  paint($("#sc"), j.taps.map(([x, y]) => [x * fw, y * fh]), fw, fh, 30);
+  const at = j.taps.map(([x, y]) => [x * fw, y * fh]).reverse(); paint($("#sc"), at, fw, fh, 30); builder(hh, $("#sc"), at, fw, fh, 30);
 }
 
 async function route() {

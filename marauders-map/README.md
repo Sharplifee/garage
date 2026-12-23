@@ -27,7 +27,8 @@ Never recorded anywhere: anything a person types. No key lives on the device; th
 **Viewer:** https://marauders-map-nu.vercel.app (asks once per device for the passcode saved in credentials as "Marauder's Map viewer passcode").
 
 - **Visits:** every visit with time, town, phone or computer, length and pages. Tap one to watch it play back as the visitor saw it. A visit happening right now shows **Live** and keeps playing as they move.
-- **Heat map:** pick a page (or app screen), Phone or Computer, and see every tap — or where the pointer went — glowing on top of the real page.
+- **Heat builds as it plays (Dec 23 2026):** the heat map is drawn over every replay in time with the taps and pointer, and moves with the page. Someone on right now can be followed live (websites about 10 seconds behind; apps one screenshot per tap, screen change or 10 seconds). "Heat map on/off" switches it.
+- **Heat map:** pick a page (or app screen), Phone or Computer, and see every tap — or where the pointer went — glowing on top of the real page. "Watch it build" plays all visits' taps in order.
 - **Websites** record a full replay with rrweb (vendor/ files, MIT licensed). Everything typed into a field is masked on the device and never sent. Add `class="mm-block"` to blank out any part of a page, or `class="mm-mask"` to keep its layout but star out its words (for screens full of customer names and addresses; taps inside either never send their words), or `data-replay="off"` on the script tag to turn replay off.
 - **Apple apps** send a small screenshot when the screen changes, on each tap and every 10 seconds, plus where each tap landed. Text fields, text views and search bars are blacked out on the phone before the picture is taken; add `.mapHidden()` to any other private view.
 - Data is read only through the `marauders-map-view` function (server/marauders-map-view.ts), behind the passcode. No database key is ever in a page or app.

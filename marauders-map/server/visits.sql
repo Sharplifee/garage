@@ -3,7 +3,7 @@
 -- after it), and the "still running" beats an app keeps sending after it was closed.
 -- Apple apps: true time of an event = when the visit began + t_ms (events arrive late, in batches). Websites: arrival time.
 create or replace view marauders_map_sessions as
-with b as (
+with b as not materialized (
   select id, app, session, visitor, platform, version, device, os, ua, kind, name, at, t_ms, platform = 'web' as web,
     case when kind in ('open','beat','close') then data end as d,
     min(at - coalesce(t_ms,0) * interval '1 ms') over w as s0,

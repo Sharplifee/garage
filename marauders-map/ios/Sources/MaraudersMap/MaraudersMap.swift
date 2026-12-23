@@ -280,6 +280,7 @@ final class Tap: NSObject, UIGestureRecognizerDelegate {
         guard let v = g.view else { return }
         let p = g.location(in: v)
         MaraudersMap.event("tap", ["x": Double(p.x / max(v.bounds.width, 1)), "y": Double(p.y / max(v.bounds.height, 1)), "screen": Replay.currentScreen])
+        MaraudersMap.flush()   // right away, so a visit can be watched live
         Replay.capture(after: 0.35, reason: "tap")
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }

@@ -60,7 +60,7 @@ async function handle(req: Request): Promise<Response> {
 
   if (p.action === "session") {
     const [events, v] = await Promise.all([
-      all(() => db.from("marauders_map_events").select("id, at, kind, name, t_ms, data, device, platform, version, ua").eq("session", p.session).order("id"), 10000),
+      all(() => db.from("marauders_map_events").select("id, at, kind, name, t_ms, data, device, platform, version, ua").eq("session", p.session).gt("id", Number(p.after) || 0).order("id"), 10000),
       db.from("marauders_map_sessions").select("started_at, last_at, seconds, live_now, device, platform, ua, area, version").eq("session", p.session).limit(1),
     ]);
     return J({ ok: true, events, visit: v.data?.[0] || null });
@@ -99,7 +99,7 @@ async function handle(req: Request): Promise<Response> {
         const d = ev.data || {};
         if (d.source === 3 && d.id === 1) sy[row.session] = d.y || 0;
         const off = sy[row.session] || 0;
-        if (d.source === 2 && (d.type === 2 || d.type === 7) && d.x != null) taps.push([d.x / w, d.y + off]);
+        if (d.source === 2 && d.type === 2 && d.x != null) taps.push([d.x / w, d.y + off]);
         if (d.source === 1 && Array.isArray(d.positions)) for (const pos of d.positions) moves.push([pos.x / w, pos.y + off]);
       }
     }
